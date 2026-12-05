@@ -454,6 +454,10 @@ console.log('== 试玩：有状态、有资源、会失败 ==');
   check('结算屏有结局收集', collection.cells >= 2, JSON.stringify(collection));
   check('收集进度有分母', /结局收集\s*\d+\s*\/\s*\d+/.test(collection.title), collection.title);
 
+  // 分享战绩：按钮存在（不点，避免动剪贴板）
+  const shareBtn = await evaluate(`Boolean(document.querySelector('[data-play="share-result"]'))`);
+  check('结算屏有分享战绩按钮', shareBtn === true);
+
   // 这一局要被记下来：结局屏上的战绩行会从"第一局"变成"已记录 1 局"
   const recordLine = await waitFor(
     '对局被记录',
@@ -516,6 +520,16 @@ console.log('== 试玩：有状态、有资源、会失败 ==');
     choices: document.querySelectorAll("[data-play-choice]").length,
   }))()`);
   check('再来一次回到可行动状态', restarted.ended === false && restarted.choices === 3, JSON.stringify(restarted));
+
+  // 键盘快捷键：重开一局后用数字键推进（放在这里，避免破坏前面的结算断言）
+  await evaluate(`document.querySelector('[data-play="restart"]')?.click()`);
+  await sleep(500);
+  const beforeKey = await evaluate(`document.querySelector(".play-sub")?.textContent || ""`);
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: '2', code: 'Digit2', windowsVirtualKeyCode: 50, text: '2' });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: '2', code: 'Digit2', windowsVirtualKeyCode: 50 });
+  await sleep(600);
+  const afterKey = await evaluate(`document.querySelector(".play-sub")?.textContent || ""`);
+  check('键盘 1/2/3 能推进回合', Boolean(beforeKey) && beforeKey !== afterKey, `${beforeKey} -> ${afterKey}`);
 
   // 回到副本
   await evaluate(`document.querySelector('[data-play="back"]').click()`);

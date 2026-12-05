@@ -965,6 +965,50 @@ function playStatMarkup(label, value, max, tone) {
   </div>`;
 }
 
+/**
+ * 试玩时的键盘快捷键：1/2/3 对应三个选项。
+ *
+ * 挂一个全局监听、按当前视图判断，比每次重渲染都绑/解绑省事；
+ * 输入框里打字时不受影响（下面会排除）。
+ */
+function handlePlayHotkey(event) {
+  if (document.body.dataset.currentView !== "play") return;
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  const tag = (event.target?.tagName || "").toLowerCase();
+  if (tag === "input" || tag === "textarea" || event.target?.isContentEditable) return;
+
+  const index = ["1", "2", "3"].indexOf(event.key);
+  if (index < 0) return;
+  const buttons = document.querySelectorAll("[data-play-choice]");
+  if (!buttons[index]) return;
+  event.preventDefault();
+  buttons[index].click();
+}
+
+document.addEventListener("keydown", handlePlayHotkey);
+
+/** 把这一局的战绩整理成一句可以贴到群里的文案 */
+function playShareText() {
+  const run = playRun;
+  if (!run) return "";
+  const title = run.record?.title || "恐怖副本";
+  const kind = { best: "最好结局", normal: "勉强离开", bad: "空手而归", lost: "理智归零" }[run.endingKind] || "结算";
+  const ending = run.ending?.title || kind;
+  const link = sharedToken ? `${location.origin}/s/${sharedToken}` : `${location.origin}/`;
+  return `我在《${title}》里拿到了「${ending}」（${kind}）—— ${run.turn} 步、线索 ${run.clue}/${run.clueMax}、理智 ${run.sanity}。\n来试试：${link}`;
+}
+
+async function sharePlayResult() {
+  const text = playShareText();
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast("战绩已复制，去贴给朋友吧。");
+  } catch {
+    showToast("复制失败，可以手动选中文字。");
+  }
+}
+
 function playView() {
   const run = playRun;
   const enc = playEngine.currentEncounter(run);
@@ -986,6 +1030,7 @@ function playView() {
       <div id="play-history">${playHistoryMarkup()}</div>
       <div class="play-ending-actions">
         <button class="button-primary" type="button" data-play="restart">再来一次</button>
+        <button class="plain-button" type="button" data-play="share-result">${icon("link")}分享战绩</button>
         <button class="plain-button" type="button" data-play="back">回到副本</button>
       </div>
     </section>`
@@ -1016,6 +1061,7 @@ function playView() {
       ${enc.hint ? `<p class="play-scene-hint">${esc(enc.hint)}</p>` : ""}
     </section>
     <section class="play-choices" aria-label="行动">
+      <p class="play-hint">按 1 / 2 / 3 可以直接选</p>
       ${options
         .map(
           (option) => `<button class="play-choice" type="button" data-play-choice="${esc(option.id)}">
@@ -1071,6 +1117,8 @@ function bindPlay() {
       playRun = playEngine.createRun(playRun.record);
       savePlaySnapshot(playRun); // 重开等于把旧存档覆盖成新局
       renderPlay();
+    } else if (control.dataset.play === "share-result") {
+      sharePlayResult();
     } else if (control.dataset.play === "back") {
       root.onclick = null;
       playRun = null;

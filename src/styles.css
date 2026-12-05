@@ -1817,3 +1817,6 @@ body[data-share-mode="true"] .preview-panel {
 .ending-cell[data-unlocked="yes"] .ending-cell-title { color: #cfe0cd; }
 .ending-cell-cond { display: block; margin-top: 3px; color: #6f6462; font: 10px/1.5 var(--mono); }
 .ending-cell[data-unlocked="yes"] .ending-cell-cond { color: #8fa590; }
+
+/* 快捷键提示 */
+.play-hint { margin: 0 0 2px; color: #6f6462; font: 10px var(--mono); letter-spacing: .06em; }
