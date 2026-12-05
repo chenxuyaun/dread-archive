@@ -5,6 +5,8 @@ Node 生成服务。装配完成后，工作台的「开始生成」会真实调
 
 线上：**<https://horror.yuncai.site/>**
 
+> 本项目在 [LINUX DO](https://linux.do) 社区分享与交流。
+
 ![工作台](docs/screenshots/live-desktop.png)
 
 | 生成过程（SSE 流式） | 试玩（三资源 + 抉择） |
@@ -709,3 +711,6 @@ AGPL-3.0。可以自由使用、修改、分发；如果把修改后的版本部
 必须同样以 AGPL-3.0 开放源码。
 
 在线版：https://horror.yuncai.site
+
+社区：[LINUX DO](https://linux.do)
+

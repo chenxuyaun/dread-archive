@@ -1801,3 +1801,7 @@ body[data-share-mode="true"] .preview-panel {
 .replay-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
 .replay-controls button:disabled { opacity: .4; cursor: not-allowed; }
 .replay-progress { margin-left: auto; color: #8d807d; font: 11px var(--mono); }
+
+/* 页脚友链 */
+.footer-credit a { color: #c98a84; text-decoration: none; border-bottom: 1px solid rgba(201,138,132,.45); }
+.footer-credit a:hover { color: #e8a59c; border-bottom-color: #e8a59c; }
