@@ -1521,8 +1521,10 @@ body[data-current-view="workbench"] .scene-epigraph { display: block; }
   .builder-column { display: contents; }
   .builder-panel { order: 1; }
   #build-console { order: 2; }
-  #case-preview { order: 3; }
-  .recent-section { order: 4; }
+  /* 今日副本排在表单之后、预览之前；不写 order 会默认 0，跑到最上面去 */
+  .daily-banner { order: 3; }
+  #case-preview { order: 4; }
+  .recent-section { order: 5; }
 }
 
 /* ── 桌面端预览吸顶 ──
@@ -1820,3 +1822,37 @@ body[data-share-mode="true"] .preview-panel {
 
 /* 快捷键提示 */
 .play-hint { margin: 0 0 2px; color: #6f6462; font: 10px var(--mono); letter-spacing: .06em; }
+
+/* 今日副本 */
+.daily-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  margin: 12px 0 4px; padding: 13px 16px;
+  border: 1px solid rgba(151,96,100,.5);
+  background: linear-gradient(100deg, rgba(58,20,24,.55), rgba(18,14,17,.9));
+}
+.daily-copy { min-width: 0; }
+.daily-kicker { margin: 0 0 4px; color: #c56869; font: 10px var(--mono); letter-spacing: .16em; }
+.daily-copy h3 { margin: 0 0 3px; color: #f0e2dd; font: 500 16px/1.35 var(--serif); }
+.daily-meta { margin: 0; color: #9c8f8d; font: 10.5px var(--mono); }
+.daily-button { flex: 0 0 auto; }
+@media (max-width: 760px) {
+  .daily-banner { flex-direction: column; align-items: stretch; }
+  .daily-button { width: 100%; }
+}
+
+/* 移动端：主按钮吸底。表单比一屏高时，"开始生成"滚出去就没人点了 */
+@media (max-width: 760px) {
+  .form-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 4;
+    margin: 0 -2px;
+    padding: 10px 2px 12px;
+    background: linear-gradient(180deg, rgba(10,9,12,0), rgba(10,9,12,.96) 38%);
+    backdrop-filter: blur(4px);
+  }
+  .form-actions .button-primary { width: 100%; }
+}
+
+/* 今日副本的按钮不该吃全局 .button-primary 的 100% 宽度 */
+.daily-banner .daily-button { width: auto !important; min-width: 168px; padding-inline: 22px; }

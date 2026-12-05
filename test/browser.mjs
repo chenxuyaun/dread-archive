@@ -537,6 +537,34 @@ console.log('== 试玩：有状态、有资源、会失败 ==');
   check('能回到工作台', (await evaluate(`document.body.dataset.currentView`)) === 'workbench');
 }
 
+console.log('== 每日副本 ==');
+{
+  await waitFor('今日副本卡片出现', () => evaluate(`Boolean(document.querySelector("#daily-banner"))`), 15000);
+  const banner = await evaluate(`(() => ({
+    title: document.querySelector("#daily-banner h3")?.textContent,
+    meta: document.querySelector("#daily-banner .daily-meta")?.textContent,
+    button: Boolean(document.querySelector('[data-action="daily-play"]')),
+  }))()`);
+  check('工作台有今日副本卡片', Boolean(banner.title), JSON.stringify(banner));
+  check('卡片带全站战况', Boolean(banner.meta), String(banner.meta));
+  check('卡片有挑战按钮', banner.button === true);
+
+  await evaluate(`document.querySelector('[data-action="daily-play"]').click()`);
+  await waitFor('进入每日挑战', () => evaluate(`!!document.querySelector(".play-shell")`), 20000);
+  const dailyHeader = await evaluate(`document.querySelector(".play-head .eyebrow")?.textContent || ""`);
+  check('挑战页标注 DAILY', /DAILY/.test(dailyHeader), dailyHeader);
+
+  // 打两下确认能记到"今天"（结算后战绩行会给全站口径）
+  await evaluate(`document.querySelector('[data-play-choice="force"]')?.click()`);
+  await sleep(400);
+  await evaluate(`document.querySelector('[data-play-choice="force"]')?.click()`);
+  await sleep(600);
+
+  await evaluate(`document.querySelector('[data-play="back"]')?.click()`);
+  await waitFor('回到工作台', () => evaluate(`document.body.dataset.currentView === "workbench"`), 10000);
+  check('退出挑战回到工作台', (await evaluate(`document.body.dataset.currentView`)) === 'workbench');
+}
+
 console.log('== 手机布局 ==');
 {
   // 按 iPhone 尺寸模拟，检查横向溢出——这是手机端最常见的破版

@@ -117,6 +117,8 @@ CREATE TABLE IF NOT EXISTS plays (
   time_left    INTEGER NOT NULL,
   ending_kind  TEXT NOT NULL,             -- best / normal / bad / lost
   ending_title TEXT,
+  -- 每日副本：全站同一天玩同一份副本时记这一天；普通对局为 NULL
+  challenge_day TEXT,
   created_at   TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_plays_user ON plays(user_id, created_at DESC);
@@ -152,6 +154,10 @@ function ensureColumn(d, table, column, definition) {
 function migrate(d) {
   // 副本编辑需要记录最后修改时间（原表只有 created_at）
   ensureColumn(d, 'cases', 'updated_at', 'TEXT');
+  // 每日副本要按天归档对局
+  ensureColumn(d, 'plays', 'challenge_day', 'TEXT');
+  // 索引必须等列补好再建：老库上先建索引会报 "no such column"
+  d.exec('CREATE INDEX IF NOT EXISTS idx_plays_day ON plays(challenge_day, created_at DESC)');
 }
 
 export function getDb() {
@@ -470,12 +476,13 @@ export function insertPlay(play) {
   const id = uuid();
   getDb()
     .prepare(
-      `INSERT INTO plays (id, case_key, user_id, record_id, title, difficulty, choices, turns, clue, sanity, time_left, ending_kind, ending_title, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO plays (id, case_key, challenge_day, user_id, record_id, title, difficulty, choices, turns, clue, sanity, time_left, ending_kind, ending_title, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       id,
       play.caseKey || null,
+      play.challengeDay || null,
       play.userId,
       play.recordId || null,
       play.title || null,
@@ -583,6 +590,59 @@ export function unlockedEndings(userId, caseKey) {
     .prepare('SELECT DISTINCT ending_title FROM plays WHERE user_id = ? AND case_key = ? AND ending_title IS NOT NULL')
     .all(userId, caseKey)
     .map((row) => row.ending_title);
+}
+
+/* ─────────────────────────────────────────── 每日副本 ───────────────── */
+
+/** 某人某一天的所有挑战记录 */
+export function listPlaysByDay(userId, day, limit = 30) {
+  return getDb()
+    .prepare('SELECT * FROM plays WHERE user_id = ? AND challenge_day = ? ORDER BY created_at DESC LIMIT ?')
+    .all(userId, day, limit)
+    .map((row) => ({
+      id: row.id,
+      caseKey: row.case_key,
+      challengeDay: row.challenge_day,
+      recordId: row.record_id,
+      title: row.title,
+      difficulty: row.difficulty,
+      choices: JSON.parse(row.choices),
+      turns: row.turns,
+      clue: row.clue,
+      sanity: row.sanity,
+      timeLeft: row.time_left,
+      endingKind: row.ending_kind,
+      endingTitle: row.ending_title,
+      createdAt: row.created_at,
+    }));
+}
+
+/**
+ * 全站某一天的战绩。
+ *
+ * 这是"每日副本"的全部社交感来源：同一份副本、同一天，
+ * 大家的通关率和最好结局比例放在一起比。
+ */
+export function dailyStats(day) {
+  const row = getDb()
+    .prepare(
+      `SELECT COUNT(*) AS plays,
+              COUNT(DISTINCT user_id) AS players,
+              SUM(CASE WHEN ending_kind IN ('best','normal') THEN 1 ELSE 0 END) AS clears,
+              SUM(CASE WHEN ending_kind = 'best' THEN 1 ELSE 0 END) AS bests,
+              AVG(clue) AS avg_clue
+         FROM plays WHERE challenge_day = ?`
+    )
+    .get(day);
+  const plays = row.plays || 0;
+  return {
+    day,
+    plays,
+    players: row.players || 0,
+    clearRate: plays ? Math.round(((row.clears || 0) / plays) * 100) : 0,
+    bestRate: plays ? Math.round(((row.bests || 0) / plays) * 100) : 0,
+    avgClue: plays ? Math.round((row.avg_clue || 0) * 10) / 10 : 0,
+  };
 }
 
 /* ─────────────────────────────────────────── 游客清理 ───────────────── */

@@ -262,6 +262,32 @@ console.log('== 结局收集 ==');
   check('别人的收集不会被算进来', (guestUnlocked.json?.unlocked || []).length === 1, JSON.stringify(guestUnlocked.json?.unlocked));
 }
 
+console.log('== 每日副本 ==');
+{
+  const dayKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+  const yesterday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date(Date.now() - 86400000));
+
+  const ok = await owner('/api/plays', { method: 'POST', body: { ...play(['careful', 'observe', 'bold'], 'normal'), challengeDay: dayKey } });
+  check('今天的挑战能记录', ok.json?.ok === true, JSON.stringify(ok.json).slice(0, 120));
+
+  const otherPlay = await other('/api/plays', { method: 'POST', body: { ...play(['observe', 'force', 'force'], 'lost'), challengeDay: dayKey } });
+  check('别人也能记同一天的挑战', otherPlay.json?.ok === true, JSON.stringify(otherPlay.json).slice(0, 120));
+
+  const stale = await owner('/api/plays', { method: 'POST', body: { ...play(['observe'], 'lost'), challengeDay: yesterday } });
+  check('隔天的挑战被拒', stale.status === 400, `${stale.status} ${JSON.stringify(stale.json).slice(0, 80)}`);
+
+  const both = await owner('/api/plays', { method: 'POST', body: { ...play(['observe'], 'lost'), challengeDay: dayKey, caseKey } });
+  check('挑战不能挂到具体副本上', both.status === 400, String(both.status));
+
+  const day = await owner(`/api/plays?day=${dayKey}`);
+  check('按天能读回我的记录', day.json?.plays?.length === 1, String(day.json?.plays?.length));
+  check('全站统计按天聚合', day.json?.daily?.players === 2, JSON.stringify(day.json?.daily));
+  check('全站统计有通关率', typeof day.json?.daily?.clearRate === 'number', JSON.stringify(day.json?.daily));
+
+  const badDay = await owner('/api/plays?day=not-a-date');
+  check('非法日期被拒', badDay.status === 400, String(badDay.status));
+}
+
 console.log('== 删除副本级联清记录 ==');
 {
   await owner(`/api/cases/${caseKey}`, { method: 'DELETE' });
@@ -280,5 +306,6 @@ try {
   /* ignore */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 

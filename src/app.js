@@ -648,6 +648,72 @@ async function saveEdit() {
   }
 }
 
+/* ─────────────────────────────────────────── 每日副本 ───────────────── */
+
+/** 北京时间的日期键，与后端口径一致（YYYY-MM-DD） */
+function dailyDayKey() {
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+/** 按日期确定地选一份副本：同一天所有人看到的是同一个 */
+function dailyRecord() {
+  const key = dailyDayKey();
+  let hash = 0;
+  for (const ch of key) hash = (hash * 31 + ch.charCodeAt(0)) | 0;
+  return records[Math.abs(hash) % records.length];
+}
+
+let dailyStatsCache = null;
+
+function dailyBannerMarkup() {
+  const record = dailyRecord();
+  const stats = dailyStatsCache;
+  const meta = stats
+    ? `全站 ${stats.players} 人挑战 · 通关率 ${stats.clearRate}%${stats.bestRate ? ` · 最好结局 ${stats.bestRate}%` : ""}`
+    : "今天还没人通关，你可以是第一个";
+  return `<section class="daily-banner" id="daily-banner" aria-label="今日副本">
+    <div class="daily-copy">
+      <p class="daily-kicker">DAILY · ${esc(dailyDayKey())}</p>
+      <h3>${esc(record.title)}</h3>
+      <p class="daily-meta">${esc(meta)}</p>
+    </div>
+    <button class="button-primary daily-button" type="button" data-action="daily-play">挑战今日副本</button>
+  </section>`;
+}
+
+async function loadDailyStats() {
+  try {
+    const res = await api(`/api/plays?day=${encodeURIComponent(dailyDayKey())}`);
+    dailyStatsCache = res.data?.daily || null;
+  } catch {
+    dailyStatsCache = null;
+  }
+  const banner = document.querySelector("#daily-banner");
+  if (banner) {
+    banner.outerHTML = dailyBannerMarkup();
+    const btn = document.querySelector('[data-action="daily-play"]');
+    if (btn) btn.addEventListener("click", startDailyPlay);
+  }
+}
+
+async function startDailyPlay() {
+  challengeDay = dailyDayKey();
+  currentCaseKey = null;
+  sharedToken = null;
+  currentRecord = dailyRecord();
+  updatePreview(currentRecord);
+  await startPlay();
+}
+
+/** 键位切换时清掉每日上下文 */
+function clearsDailyContext() {
+  challengeDay = null;
+}
+
 /* ─────────────────────────────────────────── 试玩（有状态解谜）──────── */
 
 let playEngine = null;
@@ -664,6 +730,8 @@ let sharedToken = null;
 let sharePopularity = null;
 /** 本人在本副本解锁过的结局标题 */
 let unlockedTitles = [];
+/** 每日副本上下文：非空表示当前这局算在"这一天"的挑战里 */
+let challengeDay = null;
 
 const PLAY_KIND_LABEL = { best: "最好结局", normal: "勉强离开", bad: "空手而归", lost: "理智归零" };
 
@@ -694,13 +762,25 @@ function endingCollectionMarkup() {
 }
 
 function playRecordText() {
-  if (!playStats || !playStats.total) return "这会是这份副本的第一局记录。";
+  if (!playStats || !playStats.total) {
+    // 每日副本没有"本副本战绩"，直接给全站口径
+    if (challengeDay && dailyStatsCache) {
+      return `今日全站 ${dailyStatsCache.players} 人挑战 · 通关率 ${dailyStatsCache.clearRate}% · 平均线索 ${dailyStatsCache.avgClue}`;
+    }
+    return "这会是这份副本的第一局记录。";
+  }
   const { total, clearRate, avgClue, byKind } = playStats;
   const totalEndings = Array.isArray(currentRecord?.endings) ? currentRecord.endings.length : 0;
   const collected = totalEndings ? ` · 结局 ${Math.min(unlockedTitles.length, totalEndings)}/${totalEndings}` : "";
-  const hot = sharePopularity?.plays
-    ? ` · 全站 ${sharePopularity.plays} 次 / 通关率 ${sharePopularity.clearRate}%`
-    : "";
+  // 每日副本用"全站 N 人"口径，普通副本用"全站 N 次"
+  const hot = challengeDay
+    ? dailyStatsCache
+      ? ` · 今日全站 ${dailyStatsCache.players} 人 / 通关率 ${dailyStatsCache.clearRate}%`
+      : ""
+    : sharePopularity?.plays
+      ? ` · 全站 ${sharePopularity.plays} 次 / 通关率 ${sharePopularity.clearRate}%`
+      : "";
+  if (!playStats) return `本副本已记录 ${playHistory.length} 局${hot}`;
   return `本副本已记录 ${total} 局 · 通关率 ${clearRate}% · 平均线索 ${avgClue}（最好 ${byKind.best} 次 / 失败 ${byKind.lost} 次）${collected}${hot}`;
 }
 
@@ -724,6 +804,26 @@ function paintPlayRecord() {
 
 /** 战绩和最近对局一起刷新（同一个接口） */
 async function loadPlayRecord() {
+  // 每日副本：按天拿"我的记录 + 全站战况"
+  if (challengeDay) {
+    try {
+      const res = await api(`/api/plays?day=${encodeURIComponent(challengeDay)}`);
+      playStats = null;
+      playHistory = res.data?.plays || [];
+      unlockedTitles = [];
+      dailyStatsCache = res.data?.daily || null;
+    } catch {
+      playHistory = [];
+      dailyStatsCache = null;
+    }
+    paintPlayRecord();
+    const box = document.querySelector("#play-history");
+    if (box) box.innerHTML = playHistoryMarkup();
+    const collection = document.querySelector("#play-collection");
+    if (collection) collection.innerHTML = endingCollectionMarkup();
+    return;
+  }
+
   // 分享页没有 caseKey，用 token 让服务端反解出副本
   if (!currentCaseKey && !sharedToken) {
     playStats = null;
@@ -764,6 +864,8 @@ async function savePlayRun(run) {
         caseKey: currentCaseKey,
         // 分享页上玩的人没有 caseKey，用 token 让服务端把记录挂到这份副本
         shareToken: currentCaseKey ? null : sharedToken,
+        // 每日副本：不挂 caseKey，按天聚合
+        challengeDay: challengeDay || null,
         recordId: run.record.id,
         title: run.record.title,
         difficulty: run.record.difficulty,
@@ -1039,7 +1141,7 @@ function playView() {
   return `<div class="play-shell">
     <header class="play-head">
       <div>
-        <p class="eyebrow"><span class="eyebrow-rule"></span>PLAYTEST · ${esc(run.record.difficulty || "微恐")}</p>
+        <p class="eyebrow"><span class="eyebrow-rule"></span>PLAYTEST · ${esc(run.record.difficulty || "微恐")}${challengeDay ? ` · DAILY ${esc(challengeDay)}` : ""}</p>
         <h1>${esc(run.record.title || "副本")}</h1>
         <p class="play-sub">第 ${run.turn + 1} 回合 · 三条资源互相拉扯，选错真的会输</p>
       </div>
@@ -1122,6 +1224,8 @@ function bindPlay() {
     } else if (control.dataset.play === "back") {
       root.onclick = null;
       playRun = null;
+      // 离开试玩就退出"每日副本"上下文，别把下一局算到今天的挑战里
+      challengeDay = null;
       renderView("workbench");
     }
   };
@@ -2269,6 +2373,7 @@ function workbenchView() {
       <div class="form-actions"><button class="button-primary" id="generate-button" type="submit">${icon("seed")}开始生成</button><p class="form-footnote">${icon("lock")}静态演示 · 使用预设样例</p></div>
     </form>
     ${buildConsoleMarkup()}
+    ${dailyBannerMarkup()}
     <section class="recent-section" aria-label="热门推荐">
       <div class="recent-heading"><div><p class="eyebrow"><span class="eyebrow-rule"></span>POPULAR CASES</p><h2>热门推荐</h2></div><button class="small-link" type="button" data-nav="cases">进入我的副本</button></div>
       <div class="recent-grid">${records.slice(1).map((record) => `<button class="recent-card" type="button" data-select-record="${esc(record.id)}"><span class="recent-image"><img src="${record.image}" alt="" loading="lazy" /></span><span class="recent-copy"><small>${esc(record.type)}　${esc(record.difficulty)}</small><strong>${esc(record.title)}</strong><span>${esc(record.place)} · ${esc(record.size)}</span></span></button>`).join("")}</div>
@@ -2683,6 +2788,7 @@ function bindWorkbench() {
   root.querySelectorAll('[data-action="save-edit"]').forEach((button) => button.addEventListener("click", saveEdit));
   // 试玩
   root.querySelectorAll('[data-action="play"]').forEach((button) => button.addEventListener("click", startPlay));
+  root.querySelectorAll('[data-action="daily-play"]').forEach((button) => button.addEventListener("click", startDailyPlay));
 
   // 生成状态条上的两个动作：重试 / 取消
   root.querySelectorAll('[data-action="retry-generate"]').forEach((button) =>
@@ -2928,6 +3034,10 @@ function renderView(viewName) {
   root.innerHTML = view();
   root.dataset.currentView = viewName;
   document.body.dataset.currentView = viewName;
+  // 切视图回到顶部：从试玩/档案库回来时，页面还停在上一个视图的滚动位置会很难受
+  window.scrollTo({ top: 0, behavior: "instant" });
+  // 工作台要顺带拉一次今日副本的全站战况（失败不影响页面）
+  if (viewName === "workbench") loadDailyStats();
   crumb.textContent = viewNames[viewName] || viewNames.workbench;
   document.querySelectorAll("[data-nav]").forEach((button) => {
     const active = button.dataset.nav === viewName;
@@ -3031,6 +3141,7 @@ maybeRenderShareView()
   // 把参数从地址栏去掉，避免刷新时重复提示
   window.history.replaceState({}, "", window.location.pathname);
 })();
+
 
 
 

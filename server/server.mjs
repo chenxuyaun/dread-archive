@@ -40,7 +40,7 @@ import {
 } from './catalog.mjs';
 import { SYSTEM_PROMPT, buildUserPrompt } from './prompt.mjs';
 import { extractJson, validateRecord, describeFailure } from './validate.mjs';
-import { openDb, uuid, listCases, insertCase, findCaseForUser, updateCaseForUser, deleteCaseForUser, upsertImage, listImages, findImage, findUserById, findUserByUsername, findUserByLinuxdoSub, createUser, touchLogin, bindLinuxdo, saveOauthState, takeOauthState, purgeGuestAccounts, takeDailyUsage, readDailyUsage, purgeUsageBefore, insertPlay, listPlays, playStats, casePopularity, unlockedEndings, findActiveShare, createShare, revokeShares, findSharePayload, incrementShareViews } from './db.mjs';
+import { openDb, uuid, listCases, insertCase, findCaseForUser, updateCaseForUser, deleteCaseForUser, upsertImage, listImages, findImage, findUserById, findUserByUsername, findUserByLinuxdoSub, createUser, touchLogin, bindLinuxdo, saveOauthState, takeOauthState, purgeGuestAccounts, takeDailyUsage, readDailyUsage, purgeUsageBefore, insertPlay, listPlays, playStats, casePopularity, unlockedEndings, listPlaysByDay, dailyStats, findActiveShare, createShare, revokeShares, findSharePayload, incrementShareViews } from './db.mjs';
 import {
   register as registerUser,
   login as loginUser,
@@ -1292,7 +1292,18 @@ async function handlePlayCreate(req, res, user) {
   // 例外：分享链接的持有者可以用 shareToken 记一局（分享出去就是为了让人玩）。
   let caseKey = body?.caseKey ? String(body.caseKey) : null;
   const shareToken = body?.shareToken ? String(body.shareToken) : null;
-  if (caseKey) {
+  // 每日副本：不接受任何 caseKey（全站同一份，由前端按日期确定内容）
+  const challengeDay = body?.challengeDay ? String(body.challengeDay) : null;
+  if (challengeDay) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(challengeDay) || challengeDay !== beijingDayKey()) {
+      sendJson(res, 400, { ok: false, kind: 'badinput', message: '只能记录今天的每日副本' });
+      return;
+    }
+    if (caseKey || shareToken) {
+      sendJson(res, 400, { ok: false, kind: 'badinput', message: '每日副本不能挂到具体副本上' });
+      return;
+    }
+  } else if (caseKey) {
     const owned = findCaseForUser(caseKey, user.id);
     if (!owned) {
       sendJson(res, 404, { ok: false, kind: 'not-found' });
@@ -1309,6 +1320,7 @@ async function handlePlayCreate(req, res, user) {
 
   const id = insertPlay({
     caseKey,
+    challengeDay,
     userId: user.id,
     recordId: clip(body?.recordId, 24),
     title: clip(body?.title, 60),
@@ -1325,7 +1337,22 @@ async function handlePlayCreate(req, res, user) {
   sendJson(res, 200, { ok: true, id });
 }
 
-function handlePlayList(req, res, user, caseKey, shareToken) {
+function handlePlayList(req, res, user, caseKey, shareToken, day) {
+  // 每日副本：按天返回"我的记录 + 全站战况"
+  if (day) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+      sendJson(res, 400, { ok: false, kind: 'badinput' });
+      return;
+    }
+    sendJson(res, 200, {
+      ok: true,
+      day,
+      plays: listPlaysByDay(user.id, day),
+      daily: dailyStats(day),
+    });
+    return;
+  }
+
   // 分享页上玩的人没有 caseKey，用 token 反解
   let resolved = caseKey;
   if (!resolved && shareToken) {
@@ -1748,7 +1775,7 @@ const server = http.createServer((req, res) => {
       return;
     }
     if (req.method === 'GET') {
-      handlePlayList(req, res, actor.user, query.get('caseKey') || null, query.get('shareToken') || null);
+      handlePlayList(req, res, actor.user, query.get('caseKey') || null, query.get('shareToken') || null, query.get('day') || null);
       return;
     }
     sendJson(res, 405, { ok: false, kind: 'badinput' });
@@ -1876,6 +1903,7 @@ function shutdown(signal) {
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
+
 
 
 
