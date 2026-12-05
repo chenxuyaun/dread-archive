@@ -230,6 +230,29 @@ console.log('== 换维度：说明文字要跟着变 ==');
   check('维度说明随选择变化', before !== after && after.length > 0, `${before.slice(0, 12)} → ${after.slice(0, 12)}`);
 }
 
+console.log('== 难度会改变档案体量 ==');
+{
+  const mildHint = await evaluate(`document.querySelector("#difficulty-shape")?.textContent || ""`);
+  check('默认难度显示体量', /规则 3-4 条/.test(mildHint), mildHint);
+
+  await evaluate(`(() => {
+    const sel = document.querySelector("#quick-level");
+    sel.value = "极致";
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  })()`);
+  const hardHint = await evaluate(`document.querySelector("#difficulty-shape")?.textContent || ""`);
+  check('切到极致体量跟着变', /规则 6-8 条/.test(hardHint) && /怪物 3-4 个/.test(hardHint), hardHint);
+
+  // 切回默认，避免影响后面的生成用例
+  await evaluate(`(() => {
+    const sel = document.querySelector("#quick-level");
+    sel.value = "微恐";
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  })()`);
+}
+
 console.log('== 点「开始生成」 ==');
 {
   await evaluate(`document.querySelector("#generate-button").click()`);

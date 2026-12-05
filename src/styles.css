@@ -1903,3 +1903,11 @@ body[data-share-mode="true"] .preview-panel {
 @media (max-width: 760px) {
   .playbook-head { flex-direction: column; align-items: flex-start; }
 }
+
+/* 难度对应的档案体量提示 */
+.difficulty-shape { margin: 7px 0 0; padding-left: 2px; color: #8d807d; font: 10.5px/1.6 var(--mono); letter-spacing: .04em; }
+
+/* 手机上表单本来就紧张：这行提示只在桌面显示 */
+@media (max-width: 760px) {
+  .difficulty-shape { display: none; }
+}

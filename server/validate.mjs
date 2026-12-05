@@ -192,11 +192,25 @@ export function validateRecord(raw, input) {
   const cost = str(raw.cost);
   if (!cost) return { ok: false, field: 'cost', reason: 'missing' };
 
+  /**
+   * 档案体量按难度走。
+   *
+   * 新手要求"规则少、怪物少、分支少"，噩梦反过来——否则选难度只是换标签，
+   * 产出形状完全一样。没配 structure 的难度回落到旧的全局区间，老记录照样能校验。
+   */
+  const shape = input.difficulty?.structure || {};
+  const rulesMin = shape.rulesMin ?? 3;
+  const rulesMax = shape.rulesMax ?? 8;
+  const entitiesMin = shape.entitiesMin ?? 1;
+  const entitiesMax = Math.min(shape.entitiesMax ?? 6, 6);
+  const choicesMin = shape.choicesMin ?? 2;
+  const choicesMax = shape.choicesMax ?? 6;
+
   const rules = Array.isArray(raw.rules)
     ? raw.rules.map((r) => stripLeadingIndex(str(r))).filter(Boolean)
     : [];
-  if (rules.length < 3) return { ok: false, field: 'rules', reason: 'too-few' };
-  if (rules.length > 8) return { ok: false, field: 'rules', reason: 'too-many' };
+  if (rules.length < rulesMin) return { ok: false, field: 'rules', reason: 'too-few', detail: { got: rules.length, need: rulesMin } };
+  if (rules.length > rulesMax) return { ok: false, field: 'rules', reason: 'too-many', detail: { got: rules.length, max: rulesMax } };
 
   const mirrored = findMirroredRules(rules);
   if (mirrored.length > 0) {
@@ -221,7 +235,8 @@ export function validateRecord(raw, input) {
         .filter((e) => e.name && e.form)
         .slice(0, 6)
     : [];
-  if (entities.length < 1) return { ok: false, field: 'entities', reason: 'too-few' };
+  if (entities.length < entitiesMin) return { ok: false, field: 'entities', reason: 'too-few', detail: { got: entities.length, need: entitiesMin } };
+  if (entities.length > entitiesMax) return { ok: false, field: 'entities', reason: 'too-many', detail: { got: entities.length, max: entitiesMax } };
 
   const keyChoices = Array.isArray(raw.keyChoices)
     ? raw.keyChoices
@@ -231,7 +246,8 @@ export function validateRecord(raw, input) {
         }))
         .filter((c) => c.choice && c.consequence)
     : [];
-  if (keyChoices.length < 2) return { ok: false, field: 'keyChoices', reason: 'too-few' };
+  if (keyChoices.length < choicesMin) return { ok: false, field: 'keyChoices', reason: 'too-few', detail: { got: keyChoices.length, need: choicesMin } };
+  if (keyChoices.length > choicesMax) return { ok: false, field: 'keyChoices', reason: 'too-many', detail: { got: keyChoices.length, max: choicesMax } };
 
   const endings = Array.isArray(raw.endings)
     ? raw.endings
@@ -302,3 +318,4 @@ export function describeFailure(failure) {
   };
   return map[failure.reason] || `${name}不合格`;
 }
+

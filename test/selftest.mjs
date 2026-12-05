@@ -262,18 +262,37 @@ console.log('== 拒绝不合格结果 ==');
   check('数组被拒', validateRecord([], mildInput).ok === false);
 }
 
-console.log('== 难度决定结局数量下限 ==');
+console.log('== 难度决定档案体量 ==');
 {
-  // 极致难度要求至少 3 个结局
+  // 极致难度：规则 6-8、实体 3-4、抉择 3-4、结局 ≥3
   const hardInput = { ...mildInput, difficulty: findDifficulty('nightmare') };
-  const twoEndings = validateRecord(goodRaw, hardInput);
-  check('极致难度下 2 个结局不够', twoEndings.ok === false && twoEndings.field === 'endings');
 
-  const threeEndings = validateRecord(
-    { ...goodRaw, endings: [...goodRaw.endings, { title: '第三种', condition: '选了第三条路', text: '……' }] },
-    hardInput
-  );
-  check('极致难度下 3 个结局通过', threeEndings.ok, threeEndings.ok ? '' : `${threeEndings.field}/${threeEndings.reason}`);
+  const mildShaped = validateRecord(goodRaw, hardInput);
+  check('极致难度拒绝新手体量', mildShaped.ok === false, JSON.stringify(mildShaped.field));
+
+  const hardRaw = {
+    ...goodRaw,
+    rules: ['一、听见钟声先看表', '二、不要跟着影子走', '三、钟室的门只开一次', '四、数清台阶再上楼', '五、看见第二个自己就闭眼', '六、天亮前不要出声'],
+    entities: [
+      ...goodRaw.entities,
+      { name: '第三个', form: '只以影子出现，影子比人多一只脚', behavior: '跟着脚步的节奏移动', tell: '影子会比人先停' },
+    ],
+    keyChoices: [...goodRaw.keyChoices, { choice: '第三条路要不要走', consequence: '走了会失去一件随身物' }],
+    endings: [...goodRaw.endings, { title: '第三种', condition: '选了第三条路', text: '你把随身物留在了门口，换回了名字。' }],
+  };
+  const hardOk = validateRecord(hardRaw, hardInput);
+  check('按极致体量构造能通过', hardOk.ok, hardOk.ok ? '' : `${hardOk.field}/${hardOk.reason}`);
+
+  const overStuffed = validateRecord(hardRaw, mildInput);
+  check('新手难度拒绝 6 条规则', overStuffed.ok === false && overStuffed.field === 'rules', JSON.stringify(overStuffed.field));
+
+  const twoEndings = validateRecord({ ...hardRaw, endings: hardRaw.endings.slice(0, 2) }, hardInput);
+  check('极致难度下 2 个结局不够', twoEndings.ok === false && twoEndings.field === 'endings', JSON.stringify(twoEndings.field));
+
+  const mildPrompt = buildUserPrompt({ ...mildInput });
+  const hardPrompt = buildUserPrompt({ ...mildInput, difficulty: findDifficulty('nightmare') });
+  check('提示词按难度给出规则区间', /入场规则：3-4 条/.test(mildPrompt) && /入场规则：6-8 条/.test(hardPrompt), '区间缺失');
+  check('两种难度的提示词不同', mildPrompt !== hardPrompt);
 }
 
 console.log('== 档案编号稳定 ==');

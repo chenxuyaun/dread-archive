@@ -243,6 +243,24 @@ const styleOptions = ["中式恐怖", "日式怪谈", "克苏鲁", "无限流", 
 const locationOptions = ["钟楼废墟", "荒弃校园", "地下长廊", "废弃婚堂", "失电街区"];
 const taskOptions = ["寻找遗失的钥匙", "寻找失踪居民", "收集特殊种子", "修复生产设施", "完成特殊交易", "调查异常生态", "建立临时据点"];
 const fearLevelLabels = { 微恐: "新手·微恐", 惊悚: "普通·惊悚", 致郁: "困难·致郁", 极致: "噩梦·极致" };
+
+/**
+ * 每个难度会生成多大的档案。
+ *
+ * 与 server/catalog.mjs 的 structure 保持一致——数字变了要两边一起改，
+ * selftest 里有用例盯着（"提示词按难度给出规则区间"）。
+ */
+const fearLevelShapes = {
+  微恐: { rules: "3-4", entities: "1-2", choices: "2", endings: "2" },
+  惊悚: { rules: "4-5", entities: "2-3", choices: "2-3", endings: "2-3" },
+  致郁: { rules: "5-6", entities: "3", choices: "3", endings: "3" },
+  极致: { rules: "6-8", entities: "3-4", choices: "3-4", endings: "3-4" },
+};
+
+function difficultyShapeText(level) {
+  const shape = fearLevelShapes[level] || fearLevelShapes["微恐"];
+  return `规则 ${shape.rules} 条 · 怪物 ${shape.entities} 个 · 抉择 ${shape.choices} 条 · 结局 ${shape.endings} 个`;
+}
 let currentSettings = { type: ["恐怖探索"], level: "微恐", size: "中型副本", style: "中式恐怖", dimension: "现实层" };
 let currentRecord = structuredClone(records[0]);
 let toastTimer;
@@ -2481,6 +2499,7 @@ function workbenchView() {
         ${quickChoiceCard("难度等级", "quick-level", "level", "pulse", fearLevels, currentSettings.level, fearLevelLabels)}
         ${quickChoiceCard("主题风格", "quick-style", "style", "moon", styleOptions, currentSettings.style)}
       </div>
+      <p class="difficulty-shape" id="difficulty-shape">${esc(difficultyShapeText(currentSettings.level))}</p>
       <div class="form-actions"><button class="button-primary" id="generate-button" type="submit">${icon("seed")}开始生成</button><p class="form-footnote">${icon("lock")}静态演示 · 使用预设样例</p></div>
     </form>
     ${buildConsoleMarkup()}
@@ -2859,6 +2878,11 @@ function bindWorkbench() {
       const { group } = select.dataset;
       currentSettings[group] = group === "type" ? [select.value] : select.value;
       if (group === "dimension") document.querySelector("#dimension-description").textContent = dimensionDescriptions[select.value];
+      // 换难度时把"这份档案会多大"同步告诉用户
+      if (group === "level") {
+        const hint = document.querySelector("#difficulty-shape");
+        if (hint) hint.textContent = difficultyShapeText(select.value);
+      }
     });
   });
   form.querySelectorAll('[data-action="random"]').forEach((button) => button.addEventListener("click", () => {
@@ -3257,6 +3281,7 @@ maybeRenderShareView()
   // 把参数从地址栏去掉，避免刷新时重复提示
   window.history.replaceState({}, "", window.location.pathname);
 })();
+
 
 
 

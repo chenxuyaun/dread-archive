@@ -104,6 +104,8 @@ export const DIFFICULTIES = [
     forbidden: ['血腥与身体伤害描写', '死亡倒计时', '没有任何提示就发生的惩罚', '无法通过观察验证的规则'],
     tone: '克制、具体、留白；恐怖来自"这里不对劲"而不是"这里很危险"',
     endingCount: [2, 2],
+    // 难度决定档案体量：新手规则少、怪物少、分支少；噩梦反过来
+    structure: { rulesMin: 3, rulesMax: 4, entitiesMin: 1, entitiesMax: 2, choicesMin: 2, choicesMax: 2 },
   },
   {
     id: 'thriller',
@@ -114,6 +116,7 @@ export const DIFFICULTIES = [
     forbidden: ['无预警的即死', '与已给线索矛盾的惩罚'],
     tone: '紧张、有推进感；让玩家在"再往前一步"和"现在回头"之间反复权衡',
     endingCount: [2, 3],
+    structure: { rulesMin: 4, rulesMax: 5, entitiesMin: 2, entitiesMax: 3, choicesMin: 2, choicesMax: 3 },
   },
   {
     id: 'gloomy',
@@ -124,6 +127,7 @@ export const DIFFICULTIES = [
     forbidden: ['与规则无关的随机厄运', '纯粹为了恶心而写的细节'],
     tone: '压抑、缓慢下沉；让玩家在通关时明白自己付出了什么',
     endingCount: [3, 3],
+    structure: { rulesMin: 5, rulesMax: 6, entitiesMin: 3, entitiesMax: 3, choicesMin: 3, choicesMax: 3 },
   },
   {
     id: 'nightmare',
@@ -134,6 +138,7 @@ export const DIFFICULTIES = [
     forbidden: ['无法通过推理规避的必死结局', '规则前后不一致'],
     tone: '冷、狠、不给退路；但规则始终可学、可验、可对抗',
     endingCount: [3, 4],
+    structure: { rulesMin: 6, rulesMax: 8, entitiesMin: 3, entitiesMax: 4, choicesMin: 3, choicesMax: 4 },
   },
 ];
 

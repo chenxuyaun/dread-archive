@@ -55,7 +55,7 @@ export const SYSTEM_PROMPT = `你是一名中文恐怖游戏与「无限流／�
   "place": "具体地点名，可与给定地点相同或在这个地点之内的更具体一处",
   "task": "任务目标，一句话，可判定完成与否",
   "mechanism": "异常运行机制，100-180 字。必须体现该维度的空间/时间规律，写清异常按什么规则运转。",
-  "rules": ["入场规则，4-6 条，每条一句，均可观察可验证"],
+  "rules": ["入场规则，条数见下文难度要求，每条一句，均可观察可验证"],
   "entities": [
     { "name": "实体名，3-6 字", "form": "外形与出现方式，40-80 字", "behavior": "行为模式，20-40 字", "tell": "识别它的破绽，15-30 字" }
   ],
@@ -70,8 +70,8 @@ export const SYSTEM_PROMPT = `你是一名中文恐怖游戏与「无限流／�
   ]
 }
 
-keyChoices 给 2-3 条，endings 按下文给定的数量给。
-entities 必须给 2-4 个，一个都不能少——缺了这份档案就不完整，也无法生成怪物配图。`;
+keyChoices、entities 的数量按下文【难度约束】里给的区间给，不要多也不要少。
+entities 一个都不能缺——缺了这份档案就不完整，也无法生成怪物配图。`;
 
 /**
  * 组装 user 提示。
@@ -111,6 +111,19 @@ export function buildUserPrompt(input = {}) {
   lines.push(`- 后果尺度：${difficulty.consequence}`);
   lines.push(`- 本难度禁止出现：${difficulty.forbidden.join('；')}`);
   lines.push(`- 结局数量：${difficulty.endingCount[0]}-${difficulty.endingCount[1]} 个`);
+  if (difficulty.structure) {
+    const s = difficulty.structure;
+    lines.push('');
+    lines.push('【本难度的档案体量（校验器按这个卡）】');
+    lines.push(`- 入场规则：${s.rulesMin}-${s.rulesMax} 条`);
+    lines.push(`- 实体（怪物）：${s.entitiesMin}-${s.entitiesMax} 个`);
+    lines.push(`- 关键抉择：${s.choicesMin}-${s.choicesMax} 条`);
+    lines.push(
+      s.rulesMin >= 6
+        ? '- 规则越难越多，但每条仍要短、可验证；不要用长段落凑数。'
+        : '- 规则少不等于简单：留白和错位感要比堆数量更吓人。'
+    );
+  }
 
   if (prompt) {
     lines.push('');
