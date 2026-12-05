@@ -1,0 +1,127 @@
+/**
+ * mock-upstream.mjs —— 独立的假模型上游，供浏览器端联调/验收用。
+ *
+ * 返回一份结构完全合格的副本 JSON，形状与 OpenAI /chat/completions 一致。
+ * 用法：node test/mock-upstream.mjs [port]
+ */
+
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const PORT = Number(process.argv[2] || 18799);
+/**
+ * 响应前故意延迟多少毫秒。用来模拟"生成很慢"，
+ * 从而能验证重启时进行中的请求会不会被掐断。
+ */
+const DELAY_MS = Number(process.argv[3] || process.env.MOCK_DELAY_MS || 0);
+
+export const MOCK_RECORD = {
+  title: '十三分钟的回廊',
+  intro:
+    '你在午夜被派去钟楼核对值班簿。楼里没有别人，但每一层的钟都停在不同的时刻，' +
+    '台阶上留着还没干的鞋印——鞋码和你一样。你手里只有一支笔和一张空白的交接单。',
+  place: '钟楼废墟',
+  task: '在第一声钟响前把交接单填完并送回门厅',
+  mechanism:
+    '钟楼每十三分钟把走廊恢复成刚进门时的样子，包括你放下的东西和走过的痕迹。' +
+    '只有窗边有月光的楼梯不会重置，因此它也是唯一能判断自己走了多久的参照。',
+  rules: [
+    '第一次钟响时先翻看值班簿，上面写的日期才是今天的真实日期。',
+    '沿着窗边有月光的楼梯往下走，不要走中间那段。',
+    '若在台阶上看到与自己相同的鞋印，先在交接单上记下它的位置再继续。',
+    '不要在钟室里停留超过一个完整的十三分钟周期。',
+  ],
+  truth:
+    '报时机关是老钟匠留下的，他每天靠它确认晚归的人有没有安全离开。' +
+    '十三分钟的重置不是困住人，而是把走错的路退回上一步——代价是你忘掉这段时间做过的事。',
+  entities: [
+    { name: '值夜人', form: '穿旧制服，帽檐下没有五官，只在整点出现', behavior: '沿环形楼梯巡视，遇人即停', tell: '影子比身体慢半拍' },
+    { name: '刻字者', form: '无实体，只以刻痕出现', behavior: '每过一轮多刻一行，内容互相矛盾', tell: '最新一行笔迹最用力' },
+  ],
+  keyChoices: [
+    { choice: '先核对值班簿，还是先去钟室', consequence: '核对会拿到真实日期；先去钟室会让你多循环一轮。' },
+    { choice: '带走黄铜钥匙，还是留在原处', consequence: '带走能多开一次门；留下则报时机关此后不再为你响。' },
+  ],
+  reward: '一把黄铜钥匙、一张写有真实日期的手绘路线图',
+  cost: '离开后你会忘掉这段回廊里的十三分钟，只记得一段很轻的钟声。',
+  endings: [
+    { title: '准点离场', condition: '在第二次钟响前核对完值班簿并从有月光的楼梯下行', text: '你推开门，街上的路灯刚好亮起。' },
+    { title: '多出来的一轮', condition: '在钟室里停留超过一个完整周期', text: '旋律第三次响起时，你又站在门厅，簿子上的日期被改了三次。' },
+  ],
+};
+
+// 被直接执行时起服务；被 import 时只导出数据
+// 用真实路径比较，别用字符串猜，否则从不同工作目录执行会判错
+const invokedDirectly =
+  process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
+
+if (invokedDirectly) {
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => (body += chunk));
+    req.on('end', () => {
+      if (!req.url.includes('/chat/completions')) {
+        res.writeHead(404).end('not found');
+        return;
+      }
+
+      let wantsStream = false;
+      try {
+        wantsStream = Boolean(JSON.parse(body).stream);
+      } catch {
+        wantsStream = false;
+      }
+
+      // 流式：先吐几段思考，再吐正文，最后 [DONE]。
+      // 形状照抄上游真实 SSE，前端和服务端的解析器都靠它回归。
+      if (wantsStream) {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+        });
+        const send = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
+        const chunk = (delta, finish = null) =>
+          send({ choices: [{ index: 0, delta, finish_reason: finish }], usage: null });
+
+        const reasoningBits = ['正在', '构思', '副本', '结构…'];
+        const contentText = JSON.stringify(MOCK_RECORD);
+        const contentBits = contentText.match(/[\s\S]{1,60}/g) || [contentText];
+
+        const finish = () => {
+          send({ choices: [], usage: { prompt_tokens: 120, completion_tokens: 900, reasoning_tokens: 640 } });
+          res.write('data: [DONE]\n\n');
+          res.end();
+        };
+
+        (async () => {
+          chunk({ role: 'assistant', content: '', reasoning_content: null });
+          for (const bit of reasoningBits) {
+            if (DELAY_MS > 0) await new Promise((r) => setTimeout(r, Math.min(120, DELAY_MS)));
+            chunk({ reasoning_content: bit });
+          }
+          for (const bit of contentBits) {
+            if (DELAY_MS > 0) await new Promise((r) => setTimeout(r, Math.min(40, DELAY_MS)));
+            chunk({ content: bit });
+          }
+          chunk({}, 'stop');
+          finish();
+        })();
+        return;
+      }
+
+      const buf = Buffer.from(
+        JSON.stringify({ choices: [{ message: { content: JSON.stringify(MOCK_RECORD) }, finish_reason: 'stop' }] }),
+        'utf8'
+      );
+      const reply = () => {
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': buf.length });
+        res.end(buf);
+      };
+      if (DELAY_MS > 0) setTimeout(reply, DELAY_MS);
+      else reply();
+    });
+  });
+  server.listen(PORT, '127.0.0.1', () => console.log(`[mock] 假上游监听 127.0.0.1:${PORT}`));
+}

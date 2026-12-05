@@ -1,0 +1,568 @@
+/**
+ * db.mjs —— SQLite 数据层（零依赖，用 Node 22 内置的 node:sqlite）。
+ *
+ * 为什么要数据库：需求是「用户隔离 + 数据隔离」，那就必须有服务端持久化。
+ * 选 node:sqlite 而不是 Postgres 的理由：单机、单进程、用户量是几十级，
+ * 一个文件就是全部状态，备份就是 cp，不需要额外依赖和连接池。
+ *
+ * 隔离原则（改动前先读）：
+ *   1. 凡是要落到用户身上的查询，SQL 里**必须**带 user_id 条件。
+ *      不允许出现"先按 id 查出来再在 JS 里判断归属"——那种写法漏一次就是越权。
+ *   2. case 的对外展示编号（CASE-603）可能撞车，所以主键用服务端生成的 UUID。
+ *   3. 图像按 case 归属，读取时要连 case 的 user_id 一起校验。
+ */
+
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+
+let db = null;
+
+const SCHEMA = `
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS users (
+  id            TEXT PRIMARY KEY,
+  username      TEXT NOT NULL UNIQUE,
+  email         TEXT UNIQUE,
+  password_hash TEXT,                       -- linux.do 登录的用户可以为空
+  display_name  TEXT,
+  avatar_url    TEXT,
+  linuxdo_sub   TEXT UNIQUE,                -- linux.do 的稳定用户标识
+  created_at    TEXT NOT NULL,
+  last_login_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,              -- 只存哈希，库泄露也拿不到可用会话
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  ip         TEXT,
+  user_agent TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_exp  ON sessions(expires_at);
+
+CREATE TABLE IF NOT EXISTS oauth_states (
+  state      TEXT PRIMARY KEY,              -- 防 CSRF 的一次性 state
+  code_verifier TEXT NOT NULL,              -- PKCE
+  redirect_to TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS cases (
+  case_key   TEXT PRIMARY KEY,              -- 服务端 UUID，隔离用
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  record     TEXT NOT NULL,                 -- 前端渲染用的完整 JSON
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cases_user ON cases(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS images (
+  case_key   TEXT NOT NULL REFERENCES cases(case_key) ON DELETE CASCADE,
+  target     TEXT NOT NULL,                 -- scene / entity-0 / entity-1 / prop ...
+  kind       TEXT NOT NULL,                 -- 场景 / 怪物 / 道具
+  label      TEXT,
+  prompt     TEXT,
+  file       TEXT,                          -- 相对 data/images 的路径
+  mime       TEXT,
+  status     TEXT NOT NULL,                 -- pending / ready / failed
+  error      TEXT,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (case_key, target)
+);
+
+/* 每日用量。
+   之前额度存在进程内存里，重启就归零 —— 部署一次额度就重置。
+   落库后按天累计，重启不影响。
+   day 用北京时间日期（beijingDayKey），口径与服务端一致。 */
+CREATE TABLE IF NOT EXISTS usage_daily (
+  day        TEXT NOT NULL,
+  scope      TEXT NOT NULL,                 -- 'generate'（站级） | 'image'（按人）
+  actor      TEXT NOT NULL,                 -- 'site' 或 userId
+  used       INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (day, scope, actor)
+);
+
+/* 分享链接。
+   token 本身就是凭证（32 字节 base64url），拿到就能只读访问这份副本。
+   级联删除：副本被删或用户注销，链接立刻失效，不留悬空分享。 */
+CREATE TABLE IF NOT EXISTS shares (
+  token      TEXT PRIMARY KEY,
+  case_key   TEXT NOT NULL REFERENCES cases(case_key) ON DELETE CASCADE,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  revoked_at TEXT,
+  views      INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_shares_case ON shares(case_key);
+
+/* 对局记录。
+   存的是"选择序列 + 结算结果"：引擎是确定性的，有序列就能原样回放。
+   case_key 可空 —— 游客或者在本地样例上试玩时没有服务端副本。 */
+CREATE TABLE IF NOT EXISTS plays (
+  id           TEXT PRIMARY KEY,
+  case_key     TEXT REFERENCES cases(case_key) ON DELETE CASCADE,
+  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  record_id    TEXT,                      -- CASE-XXX 展示编号
+  title        TEXT,
+  difficulty   TEXT,
+  choices      TEXT NOT NULL,             -- JSON 数组：observe / follow / force
+  turns        INTEGER NOT NULL,
+  clue         INTEGER NOT NULL,
+  sanity       INTEGER NOT NULL,
+  time_left    INTEGER NOT NULL,
+  ending_kind  TEXT NOT NULL,             -- best / normal / bad / lost
+  ending_title TEXT,
+  created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_plays_user ON plays(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_plays_case ON plays(case_key, created_at DESC);
+`;
+
+/** 打开（或创建）数据库。调用一次即可，重复调用返回同一实例。 */
+export function openDb(file) {
+  if (db) return db;
+  mkdirSync(dirname(file), { recursive: true });
+  db = new DatabaseSync(file);
+  db.exec(SCHEMA);
+  migrate(db);
+  return db;
+}
+
+/**
+ * 增量迁移。
+ *
+ * SQLite 的 ALTER TABLE 没有 "ADD COLUMN IF NOT EXISTS"，
+ * 所以按 PRAGMA table_info 逐个检查再改。
+ * 已存在的库升级时只会走这里，不碰 CREATE TABLE IF NOT EXISTS。
+ */
+function ensureColumn(d, table, column, definition) {
+  const columns = d.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+  if (columns.includes(column)) return false;
+  // SQLite 语法要求列名在前：ADD COLUMN <name> <type>
+  d.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  console.log(`[db] 迁移：${table} 增加 ${column}`);
+  return true;
+}
+
+function migrate(d) {
+  // 副本编辑需要记录最后修改时间（原表只有 created_at）
+  ensureColumn(d, 'cases', 'updated_at', 'TEXT');
+}
+
+export function getDb() {
+  if (!db) throw new Error('数据库尚未初始化，先调用 openDb()');
+  return db;
+}
+
+/* ─────────────────────────────────────────── 通用小工具 ─────────────── */
+
+export const nowIso = () => new Date().toISOString();
+
+/** 生成 UUID（node:crypto 自带，不用第三方） */
+export function uuid() {
+  return crypto.randomUUID();
+}
+
+/* ─────────────────────────────────────────── 用户 ───────────────────── */
+
+export function createUser({ username, email = null, passwordHash = null, displayName = null, linuxdoSub = null, avatarUrl = null }) {
+  const d = getDb();
+  const id = uuid();
+  const ts = nowIso();
+  d.prepare(
+    `INSERT INTO users (id, username, email, password_hash, display_name, avatar_url, linuxdo_sub, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(id, username, email, passwordHash, displayName, avatarUrl, linuxdoSub, ts);
+  return findUserById(id);
+}
+
+export function findUserById(id) {
+  return getDb().prepare('SELECT * FROM users WHERE id = ?').get(id) || null;
+}
+
+export function findUserByUsername(username) {
+  return getDb().prepare('SELECT * FROM users WHERE username = ? COLLATE NOCASE').get(username) || null;
+}
+
+export function findUserByEmail(email) {
+  if (!email) return null;
+  return getDb().prepare('SELECT * FROM users WHERE email = ? COLLATE NOCASE').get(email) || null;
+}
+
+export function findUserByLinuxdoSub(sub) {
+  if (!sub) return null;
+  return getDb().prepare('SELECT * FROM users WHERE linuxdo_sub = ?').get(sub) || null;
+}
+
+export function touchLogin(userId) {
+  getDb().prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(nowIso(), userId);
+}
+
+/** 改密码：只更新哈希 */
+export function updateUserPassword(userId, passwordHash) {
+  return getDb().prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(passwordHash, userId).changes > 0;
+}
+
+/**
+ * 绑定 linux.do 账号到已有用户。
+ * 只允许绑到还空着的行，避免两个账号抢同一个 sub。
+ */
+export function bindLinuxdo(userId, { sub, avatarUrl, displayName }) {
+  const d = getDb();
+  const taken = findUserByLinuxdoSub(sub);
+  if (taken && taken.id !== userId) return null;
+  d.prepare(
+    `UPDATE users SET linuxdo_sub = ?,
+       avatar_url = COALESCE(?, avatar_url),
+       display_name = COALESCE(display_name, ?)
+     WHERE id = ? AND (linuxdo_sub IS NULL OR linuxdo_sub = ?)`
+  ).run(sub, avatarUrl || null, displayName || null, userId, sub);
+  return findUserById(userId);
+}
+
+/* ─────────────────────────────────────────── 会话 ───────────────────── */
+
+export function createSession({ tokenHash, userId, expiresAt, ip = null, userAgent = null }) {
+  getDb()
+    .prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at, ip, user_agent) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(tokenHash, userId, nowIso(), expiresAt, ip, userAgent ? String(userAgent).slice(0, 200) : null);
+}
+
+export function findSession(tokenHash) {
+  return (
+    getDb()
+      .prepare(
+        `SELECT s.token_hash, s.expires_at, u.id AS user_id, u.username, u.display_name, u.avatar_url, u.email
+         FROM sessions s JOIN users u ON u.id = s.user_id
+         WHERE s.token_hash = ?`
+      )
+      .get(tokenHash) || null
+  );
+}
+
+export function deleteSession(tokenHash) {
+  getDb().prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
+}
+
+/**
+ * 删掉某个用户的全部会话，可选保留当前这一条。
+ * 改密码时用：其他设备上的登录必须失效，但自己这台别被踢下线。
+ */
+export function deleteSessionsForUser(userId, exceptTokenHash = null) {
+  const d = getDb();
+  if (exceptTokenHash) {
+    return d.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?').run(userId, exceptTokenHash).changes;
+  }
+  return d.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId).changes;
+}
+
+export function purgeExpiredSessions() {
+  getDb().prepare('DELETE FROM sessions WHERE expires_at < ?').run(nowIso());
+}
+
+/* ─────────────────────────────────────────── OAuth state ────────────── */
+
+export function saveOauthState({ state, codeVerifier, redirectTo = null }) {
+  getDb()
+    .prepare('INSERT INTO oauth_states (state, code_verifier, redirect_to, created_at) VALUES (?, ?, ?, ?)')
+    .run(state, codeVerifier, redirectTo, nowIso());
+}
+
+/** 取出并立刻删除：state 是一次性的 */
+export function takeOauthState(state) {
+  const d = getDb();
+  const row = d.prepare('SELECT * FROM oauth_states WHERE state = ?').get(state);
+  if (!row) return null;
+  d.prepare('DELETE FROM oauth_states WHERE state = ?').run(state);
+  // 超过 10 分钟的 state 一律作废
+  if (Date.now() - Date.parse(row.created_at) > 10 * 60 * 1000) return null;
+  return row;
+}
+
+export function purgeOldOauthStates() {
+  const cutoff = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+  getDb().prepare('DELETE FROM oauth_states WHERE created_at < ?').run(cutoff);
+}
+
+/* ─────────────────────────────────────────── 副本 ───────────────────── */
+
+export function insertCase({ caseKey, userId, record }) {
+  getDb()
+    .prepare('INSERT INTO cases (case_key, user_id, record, created_at) VALUES (?, ?, ?, ?)')
+    .run(caseKey, userId, JSON.stringify(record), nowIso());
+}
+
+export function listCases(userId, limit = 50) {
+  return getDb()
+    .prepare(
+      `SELECT c.case_key, c.record, c.created_at, c.updated_at,
+              (SELECT 1 FROM images i
+                WHERE i.case_key = c.case_key AND i.target = 'scene' AND i.status = 'ready') AS has_scene
+         FROM cases c
+        WHERE c.user_id = ?
+        ORDER BY c.created_at DESC
+        LIMIT ?`
+    )
+    .all(userId, limit)
+    .map((row) => ({
+      ...JSON.parse(row.record),
+      caseKey: row.case_key,
+      savedAt: row.created_at,
+      editedAt: row.updated_at,
+      // 档案库的封面优先用生成出来的场景图，别再千篇一律用预设素材
+      sceneUrl: row.has_scene ? `/media/${row.case_key}/scene` : null,
+    }));
+}
+
+/** 关键：带 user_id 条件，别人的 case 查不出来 */
+export function findCaseForUser(caseKey, userId) {
+  const row = getDb()
+    .prepare('SELECT case_key, record, created_at, updated_at FROM cases WHERE case_key = ? AND user_id = ?')
+    .get(caseKey, userId);
+  if (!row) return null;
+  return { ...JSON.parse(row.record), caseKey: row.case_key, savedAt: row.created_at, editedAt: row.updated_at };
+}
+
+/** 保存编辑后的副本内容。同样带 user_id，改不到别人的。 */
+export function updateCaseForUser(caseKey, userId, record) {
+  return (
+    getDb()
+      .prepare('UPDATE cases SET record = ?, updated_at = ? WHERE case_key = ? AND user_id = ?')
+      .run(JSON.stringify(record), nowIso(), caseKey, userId).changes > 0
+  );
+}
+
+export function deleteCaseForUser(caseKey, userId) {
+  const r = getDb().prepare('DELETE FROM cases WHERE case_key = ? AND user_id = ?').run(caseKey, userId);
+  return r.changes > 0;
+}
+
+/* ─────────────────────────────────────────── 图像 ───────────────────── */
+
+export function upsertImage({ caseKey, target, kind, label, prompt, file, mime, status, error = null }) {
+  getDb()
+    .prepare(
+      `INSERT INTO images (case_key, target, kind, label, prompt, file, mime, status, error, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(case_key, target) DO UPDATE SET
+         kind=excluded.kind, label=excluded.label, prompt=excluded.prompt,
+         file=excluded.file, mime=excluded.mime, status=excluded.status, error=excluded.error`
+    )
+    .run(caseKey, target, kind, label, prompt, file, mime, status, error, nowIso());
+}
+
+export function listImages(caseKey) {
+  return getDb()
+    .prepare('SELECT target, kind, label, status, mime, error FROM images WHERE case_key = ? ORDER BY created_at')
+    .all(caseKey);
+}
+
+export function findImage(caseKey, target) {
+  return getDb().prepare('SELECT * FROM images WHERE case_key = ? AND target = ?').get(caseKey, target) || null;
+}
+
+/* ─────────────────────────────────────────── 每日用量 ───────────────── */
+
+export function readDailyUsage({ day, scope, actor }) {
+  const row = getDb()
+    .prepare('SELECT used FROM usage_daily WHERE day = ? AND scope = ? AND actor = ?')
+    .get(day, scope, actor);
+  return row ? row.used : 0;
+}
+
+/**
+ * 占用一次额度。
+ *
+ * 单进程单线程写，所以"先读后写"不存在竞态；不额外加事务。
+ * limit <= 0 视为不限量（但仍计数，方便统计）。
+ * 返回 { ok, used, remaining }，调用方据此决定拒绝还是放行。
+ */
+export function takeDailyUsage({ day, scope, actor, limit = 0 }) {
+  const d = getDb();
+  const used = readDailyUsage({ day, scope, actor });
+  if (limit > 0 && used >= limit) {
+    return { ok: false, used, remaining: 0 };
+  }
+  const next = used + 1;
+  d.prepare(
+    `INSERT INTO usage_daily (day, scope, actor, used, updated_at)
+     VALUES (?, ?, ?, 1, ?)
+     ON CONFLICT(day, scope, actor)
+     DO UPDATE SET used = used + 1, updated_at = excluded.updated_at`
+  ).run(day, scope, actor, nowIso());
+  return { ok: true, used: next, remaining: limit > 0 ? Math.max(0, limit - next) : null };
+}
+
+/** 清掉早于某天的用量行（按天累计，留一点历史便于排查） */
+export function purgeUsageBefore(day) {
+  return getDb().prepare('DELETE FROM usage_daily WHERE day < ?').run(day).changes;
+}
+
+/** 游客被清理时，它的用量行也一起删，否则表会无限长 */
+export function purgeUsageForActor(actor) {
+  return getDb().prepare('DELETE FROM usage_daily WHERE actor = ?').run(actor).changes;
+}
+
+/* ─────────────────────────────────────────── 分享 ───────────────────── */
+
+/** 取该副本当前有效的分享（没有就返回 null） */
+export function findActiveShare(caseKey) {
+  return (
+    getDb()
+      .prepare('SELECT * FROM shares WHERE case_key = ? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1')
+      .get(caseKey) || null
+  );
+}
+
+export function createShare({ token, caseKey, userId }) {
+  getDb()
+    .prepare('INSERT INTO shares (token, case_key, user_id, created_at) VALUES (?, ?, ?, ?)')
+    .run(token, caseKey, userId, nowIso());
+  return findActiveShare(caseKey);
+}
+
+/** 撤销该副本的所有有效分享 */
+export function revokeShares(caseKey, userId) {
+  const r = getDb()
+    .prepare('UPDATE shares SET revoked_at = ? WHERE case_key = ? AND user_id = ? AND revoked_at IS NULL')
+    .run(nowIso(), caseKey, userId);
+  return r.changes > 0;
+}
+
+/**
+ * 按 token 取分享内容。
+ * 只返回"有效且副本还在"的，撤销/删除一律 null —— 调用方据此回 404。
+ */
+export function findSharePayload(token) {
+  const row = getDb()
+    .prepare(
+      `SELECT s.token, s.case_key, s.views, s.created_at AS shared_at,
+              c.record, u.username, u.display_name
+         FROM shares s
+         JOIN cases c ON c.case_key = s.case_key
+         JOIN users u ON u.id = s.user_id
+        WHERE s.token = ? AND s.revoked_at IS NULL`
+    )
+    .get(token);
+  if (!row) return null;
+  return {
+    token: row.token,
+    caseKey: row.case_key,
+    views: row.views,
+    sharedAt: row.shared_at,
+    record: JSON.parse(row.record),
+    ownerName: row.display_name || row.username,
+  };
+}
+
+export function incrementShareViews(token) {
+  getDb().prepare('UPDATE shares SET views = views + 1 WHERE token = ?').run(token);
+}
+
+/* ─────────────────────────────────────────── 对局记录 ───────────────── */
+
+export function insertPlay(play) {
+  const id = uuid();
+  getDb()
+    .prepare(
+      `INSERT INTO plays (id, case_key, user_id, record_id, title, difficulty, choices, turns, clue, sanity, time_left, ending_kind, ending_title, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      id,
+      play.caseKey || null,
+      play.userId,
+      play.recordId || null,
+      play.title || null,
+      play.difficulty || null,
+      JSON.stringify(play.choices || []),
+      play.turns,
+      play.clue,
+      play.sanity,
+      play.timeLeft,
+      play.endingKind,
+      play.endingTitle || null,
+      nowIso()
+    );
+  return id;
+}
+
+/** 某人的对局记录；给了 caseKey 就只看这一份副本的 */
+export function listPlays(userId, { caseKey = null, limit = 30 } = {}) {
+  const d = getDb();
+  const rows = caseKey
+    ? d
+        .prepare('SELECT * FROM plays WHERE user_id = ? AND case_key = ? ORDER BY created_at DESC LIMIT ?')
+        .all(userId, caseKey, limit)
+    : d.prepare('SELECT * FROM plays WHERE user_id = ? ORDER BY created_at DESC LIMIT ?').all(userId, limit);
+
+  return rows.map((row) => ({
+    id: row.id,
+    caseKey: row.case_key,
+    recordId: row.record_id,
+    title: row.title,
+    difficulty: row.difficulty,
+    choices: JSON.parse(row.choices),
+    turns: row.turns,
+    clue: row.clue,
+    sanity: row.sanity,
+    timeLeft: row.time_left,
+    endingKind: row.ending_kind,
+    endingTitle: row.ending_title,
+    createdAt: row.created_at,
+  }));
+}
+
+/**
+ * 战绩汇总。
+ *
+ * 只统计"这一份副本、这个人"的记录：跨副本混在一起没有意义
+ * （不同难度、不同线索上限，分母都不一样）。
+ */
+export function playStats(userId, caseKey) {
+  const rows = getDb()
+    .prepare('SELECT ending_kind, clue, turns FROM plays WHERE user_id = ? AND case_key = ?')
+    .all(userId, caseKey);
+
+  const byKind = { best: 0, normal: 0, bad: 0, lost: 0 };
+  let clueSum = 0;
+  for (const row of rows) {
+    if (byKind[row.ending_kind] !== undefined) byKind[row.ending_kind] += 1;
+    clueSum += row.clue;
+  }
+  const total = rows.length;
+  return {
+    total,
+    byKind,
+    // 通关率 = 非失败局 / 总局数（best + normal 是"活着出来"）
+    clearRate: total ? Math.round(((byKind.best + byKind.normal) / total) * 100) : 0,
+    avgClue: total ? Math.round((clueSum / total) * 10) / 10 : 0,
+  };
+}
+
+/* ─────────────────────────────────────────── 游客清理 ───────────────── */
+
+/**
+ * 清理久未活动的游客账号。
+ *
+ * 未登录用户也能生成副本和配图（否则核心体验被登录卡住），
+ * 代价是会积累游客行与图片文件。这里按创建时间清掉旧的，
+ * 级联删除它们的副本与图像记录（图片文件由调用方一并删）。
+ */
+export function purgeGuestAccounts(beforeIso) {
+  const d = getDb();
+  const rows = d
+    .prepare("SELECT id, username FROM users WHERE username LIKE 'guest\\_%' ESCAPE '\\' AND created_at < ?")
+    .all(beforeIso);
+  for (const row of rows) {
+    d.prepare('DELETE FROM users WHERE id = ?').run(row.id);
+    // 用量表没有外键，得手动清，否则会留下永远对不上账号的行
+    d.prepare('DELETE FROM usage_daily WHERE actor = ?').run(row.id);
+  }
+  return rows;
+}

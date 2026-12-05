@@ -1,0 +1,210 @@
+/**
+ * cases-edit.mjs —— 编辑已生成副本。
+ *
+ * 编辑是"已有内容被改写"，风险在放过坏内容和改到别人头上，所以重点验：
+ *   1. 白名单之外的字段（place/dimension…）一律忽略
+ *   2. 改完仍要过校验：规则条数、字数不合规要拒
+ *   3. 编号、封面、来源不会被编辑改掉
+ *   4. 别人改不了（404），游客能改自己的
+ *   5. 编辑后列表接口能读到新内容
+ *
+ * 跑法：node test/cases-edit.mjs
+ */
+
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const PORT = 18911;
+const BASE = `http://127.0.0.1:${PORT}`;
+const DATA_DIR = mkdtempSync(join(tmpdir(), 'dread-edit-'));
+
+let pass = 0;
+let fail = 0;
+function check(name, ok, detail = '') {
+  if (ok) {
+    pass += 1;
+    console.log(`  ✓ ${name}`);
+  } else {
+    fail += 1;
+    console.log(`  ✗ ${name}${detail ? ` —— ${detail}` : ''}`);
+  }
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function waitFor(label, fn, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < deadline) {
+    try {
+      last = await fn();
+      if (last) return last;
+    } catch (error) {
+      last = error;
+    }
+    await sleep(150);
+  }
+  throw new Error(`等待超时：${label}（${String(last).slice(0, 120)}）`);
+}
+
+const app = spawn(process.execPath, [join('server', 'server.mjs')], {
+  stdio: 'inherit',
+  env: { ...process.env, PORT: String(PORT), HOST: '127.0.0.1', DATA_DIR, LLM_BASE_URL: '', LLM_KEY: '', IMAGE_BASE_URL: '', IMAGE_KEY: '', DAILY_CAP: '100', RATE_PER_IP: '100' },
+});
+await waitFor('应用就绪', async () => (await fetch(`${BASE}/api/health`)).ok, 20000);
+
+function client() {
+  let cookie = '';
+  return async (path, { method = 'GET', body = null } = {}) => {
+    const init = { method, headers: { Accept: 'application/json' } };
+    if (cookie) init.headers.Cookie = cookie;
+    if (body !== null) {
+      init.headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(body);
+    }
+    const res = await fetch(`${BASE}${path}`, init);
+    const set = res.headers.get('set-cookie');
+    if (set) {
+      const first = set.split(';')[0];
+      cookie = first.endsWith('=') ? '' : first;
+    }
+    const text = await res.text();
+    let json = null;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = null;
+    }
+    return { status: res.status, json };
+  };
+}
+
+const record = {
+  title: '原始标题的副本',
+  intro: '这段简介会在编辑里被改掉，用来验证内容确实写回了库。钟楼的走廊每隔十三分钟就会恢复原样，只有被月光照到的那段楼梯例外，这一点会写进简介里。',
+  place: '钟楼废墟',
+  dimension: '现实层',
+  difficulty: '微恐',
+  fear: '时间与因果',
+  task: '寻找遗失的钥匙',
+  mechanism: '钟楼每十三分钟重置一次走廊布局，墙上的日历跟着回退一天。唯一不变的是被月光照到的那段楼梯，它始终通向下层；其余入口会把人送回上一轮。',
+  rules: ['第一声钟响时先看值班簿', '沿有月光的楼梯下行', '不要走进亮着灯的钟室'],
+  truth: '报时机关是老钟匠留下的，他每天靠它确认晚归的人有没有安全离开。十三分钟的重置并不是困住人，而是把走错的路退回上一步，代价是你会忘掉这段时间走过的路线。',
+  entities: [
+    { name: '值夜人', form: '穿旧制服，帽檐下没有五官', behavior: '沿环形楼梯巡视', tell: '影子比身体慢半拍' },
+    { name: '刻字者', form: '无实体，只以刻痕出现', behavior: '每轮多刻一行', tell: '最新一行笔迹最用力' },
+  ],
+  keyChoices: [
+    { choice: '先看值班簿还是先去钟室', consequence: '先看簿子能拿到真实日期' },
+    { choice: '钟响时留在原地还是继续下楼', consequence: '原地会重置这一层，下楼能推进但会消耗一次机会' },
+  ],
+  endings: [
+    { title: '准点离场', condition: '第二次钟响前下楼', text: '你推开门，路灯刚好亮起。' },
+    { title: '成为管理员', condition: '走进亮灯的钟室', text: '你发现自己开始记录别人的名字。' },
+  ],
+  reward: '黄铜钥匙',
+  cost: '忘掉这十三分钟',
+  type: '恐怖探索',
+  size: '中型副本',
+  style: '中式恐怖',
+  image: '/assets/covers/clocktower.webp',
+  label: '中型副本 · 新手·微恐 · 中式恐怖',
+  id: 'CASE-001',
+  source: 'model',
+  generatedAt: '2026-12-05T00:00:00.000Z',
+};
+
+const owner = client();
+const other = client();
+const guest = client();
+let caseKey = '';
+
+console.log('== 准备 ==');
+{
+  await owner('/api/auth/register', { method: 'POST', body: { username: 'editowner', password: 'owner-pass-1' } });
+  const created = await owner('/api/cases', { method: 'POST', body: { record } });
+  caseKey = created.json?.caseKey || '';
+  check('保存副本成功', Boolean(caseKey));
+}
+
+console.log('== 正常编辑 ==');
+{
+  const res = await owner(`/api/cases/${caseKey}`, {
+    method: 'PATCH',
+    body: {
+      title: '改过标题的副本',
+      intro: '这是改完之后的简介，应该被写进数据库里。你在钟楼废墟里醒来，手里攥着一张写着自己名字的值班表，墙上的日历永远停在同一天。',
+    },
+  });
+  check('编辑成功', res.json?.ok === true, JSON.stringify(res.json).slice(0, 140));
+  check('标题已更新', res.json?.record?.title === '改过标题的副本', res.json?.record?.title);
+
+  const list = await owner('/api/cases');
+  const saved = (list.json?.cases || []).find((c) => c.caseKey === caseKey);
+  check('列表里读到新标题', saved?.title === '改过标题的副本', saved?.title);
+  check('列表里读到新简介', /改完之后的简介/.test(saved?.intro || ''), saved?.intro);
+  check('记录了编辑时间', Boolean(saved?.editedAt), String(saved?.editedAt));
+}
+
+console.log('== 不许改的字段被忽略 ==');
+{
+  const res = await owner(`/api/cases/${caseKey}`, {
+    method: 'PATCH',
+    body: { title: '再改一次', place: '废弃医院', dimension: '梦境层', image: '/assets/covers/hospital.png', caseKey: 'hacked' },
+  });
+  check('编辑仍然成功', res.json?.ok === true);
+  check('地点没被改掉', res.json?.record?.place === '钟楼废墟', res.json?.record?.place);
+  check('维度没被改掉', res.json?.record?.dimension === '现实层', res.json?.record?.dimension);
+  check('封面没被改掉', res.json?.record?.image === record.image, res.json?.record?.image);
+  check('编号保持原样', res.json?.record?.id === record.id, res.json?.record?.id);
+  check('来源标记保持 model', res.json?.record?.source === 'model', res.json?.record?.source);
+}
+
+console.log('== 校验照旧拦坏内容 ==');
+{
+  const tooFewRules = await owner(`/api/cases/${caseKey}`, { method: 'PATCH', body: { rules: ['只有一条规则'] } });
+  check('规则太少被拒', tooFewRules.status === 400 && tooFewRules.json?.kind === 'malformed', JSON.stringify(tooFewRules.json).slice(0, 140));
+
+  // 标题只有下限没有上限，所以用"机制过短"来验字数拦截
+  const shortMechanism = await owner(`/api/cases/${caseKey}`, { method: 'PATCH', body: { mechanism: '太短的机制说明' } });
+  check('机制过短被拒', shortMechanism.status === 400, JSON.stringify(shortMechanism.json).slice(0, 140));
+
+  const shortIntro = await owner(`/api/cases/${caseKey}`, { method: 'PATCH', body: { intro: '太短' } });
+  check('简介过短被拒', shortIntro.status === 400, JSON.stringify(shortIntro.json).slice(0, 140));
+
+  const empty = await owner(`/api/cases/${caseKey}`, { method: 'PATCH', body: {} });
+  check('空编辑被拒', empty.status === 400, String(empty.status));
+
+  const stillOk = await owner('/api/cases');
+  const saved = (stillOk.json?.cases || []).find((c) => c.caseKey === caseKey);
+  check('被拒的编辑没有写库', saved?.title === '再改一次', saved?.title);
+}
+
+console.log('== 越权 ==');
+{
+  await other('/api/auth/register', { method: 'POST', body: { username: 'editother', password: 'other-pass-1' } });
+  const stolen = await other(`/api/cases/${caseKey}`, { method: 'PATCH', body: { title: '被人改掉的标题' } });
+  check('别人改不了 -> 404', stolen.status === 404, String(stolen.status));
+
+  const ghost = await guest(`/api/cases/not-exist`, { method: 'PATCH', body: { title: '游客乱改' } });
+  check('不存在的副本 -> 404', ghost.status === 404, String(ghost.status));
+
+  const guestNew = await guest('/api/cases', { method: 'POST', body: { record } });
+  const guestKey = guestNew.json?.caseKey;
+  const guestEdit = await guest(`/api/cases/${guestKey}`, { method: 'PATCH', body: { title: '游客自己的副本' } });
+  check('游客能编辑自己的副本', guestEdit.json?.ok === true, JSON.stringify(guestEdit.json).slice(0, 120));
+}
+
+console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
+
+app.kill();
+await sleep(400);
+try {
+  rmSync(DATA_DIR, { recursive: true, force: true });
+} catch {
+  /* ignore */
+}
+process.exitCode = fail === 0 ? 0 : 1;
+

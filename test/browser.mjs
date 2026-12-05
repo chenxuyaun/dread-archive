@@ -1,0 +1,725 @@
+/**
+ * browser.mjs —— 真实浏览器端到端验收（无头 Chrome + CDP）。
+ *
+ * 验证的是"后端集成测试覆盖不到"的那一层：
+ *   页面加载 → JS 无异常 → 点「开始生成」→ 状态条出现 → 预览换成模型结果
+ *   → 收藏 → 档案库出现该档案 → 从档案库打开它能回到工作台
+ *
+ * 跑法：node test/browser.mjs
+ * 前置：本机有 Chrome（脚本会自己找几个常见安装路径）。
+ *
+ * 假上游由 test/mock-upstream.mjs 提供，不花钱、不依赖外网。
+ */
+
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const MOCK_PORT = 18801;
+const APP_PORT = 18802;
+const DEBUG_PORT = 9223;
+
+const CHROME_CANDIDATES = [
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+  `${process.env.LOCALAPPDATA}/Google/Chrome/Application/chrome.exe`,
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+];
+
+const chromePath = CHROME_CANDIDATES.find((p) => p && existsSync(p));
+if (!chromePath) {
+  console.error('找不到 Chrome / Edge，跳过浏览器验收。');
+  process.exit(0);
+}
+
+let pass = 0;
+let fail = 0;
+function check(name, ok, detail = '') {
+  if (ok) {
+    pass += 1;
+    console.log(`  ✓ ${name}`);
+  } else {
+    fail += 1;
+    console.log(`  ✗ ${name}${detail ? ` —— ${detail}` : ''}`);
+  }
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function waitFor(label, fn, timeoutMs = 20000, intervalMs = 200) {
+  const deadline = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < deadline) {
+    try {
+      last = await fn();
+      if (last) return last;
+    } catch (error) {
+      last = error;
+    }
+    await sleep(intervalMs);
+  }
+  throw new Error(`等待超时：${label}（最后值：${String(last).slice(0, 200)}）`);
+}
+
+/* ─────────────────────────────────────── 起假上游与应用 ─────────────── */
+
+const children = [];
+
+// 给假上游一点延迟：流式内容是分段推的，太快就看不出「正在滚」这件事
+const mock = spawn(process.execPath, [join('test', 'mock-upstream.mjs'), String(MOCK_PORT), '20'], { stdio: 'inherit' });
+children.push(mock);
+
+await waitFor('假上游就绪', async () => {
+  const res = await fetch(`http://127.0.0.1:${MOCK_PORT}/v1/models`);
+  return res.status === 404 || res.ok;
+}, 10000);
+
+const app = spawn(process.execPath, [join('server', 'server.mjs')], {
+  stdio: 'inherit',
+  env: {
+    ...process.env,
+    LLM_BASE_URL: `http://127.0.0.1:${MOCK_PORT}/v1`,
+    LLM_KEY: 'browser-test-key',
+    LLM_MODEL: 'mock-model',
+    PORT: String(APP_PORT),
+    HOST: '127.0.0.1',
+    DAILY_CAP: '1000',
+    RATE_PER_IP: '1000',
+    RETRIES: '1',
+  },
+});
+children.push(app);
+
+await waitFor('应用就绪', async () => {
+  const res = await fetch(`http://127.0.0.1:${APP_PORT}/api/health`);
+  return res.ok;
+}, 15000);
+
+/* ─────────────────────────────────────── 起无头 Chrome ──────────────── */
+
+const profile = mkdtempSync(join(tmpdir(), 'dread-chrome-'));
+const chrome = spawn(
+  chromePath,
+  [
+    '--headless=new',
+    '--disable-gpu',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-extensions',
+    `--remote-debugging-port=${DEBUG_PORT}`,
+    `--user-data-dir=${profile}`,
+    `http://127.0.0.1:${APP_PORT}/`,
+  ],
+  { stdio: 'ignore' }
+);
+children.push(chrome);
+
+const pageTarget = await waitFor('Chrome 暴露调试目标', async () => {
+  const res = await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/list`);
+  const list = await res.json();
+  const page = list.find((t) => t.type === 'page' && t.url.includes(String(APP_PORT)));
+  return page?.webSocketDebuggerUrl || null;
+}, 25000);
+
+const ws = new WebSocket(pageTarget);
+await new Promise((resolve, reject) => {
+  ws.addEventListener('open', resolve, { once: true });
+  ws.addEventListener('error', reject, { once: true });
+});
+
+let seq = 0;
+const pending = new Map();
+const consoleErrors = [];
+
+ws.addEventListener('message', (event) => {
+  const msg = JSON.parse(event.data);
+  if (msg.id && pending.has(msg.id)) {
+    const { resolve, reject } = pending.get(msg.id);
+    pending.delete(msg.id);
+    if (msg.error) reject(new Error(JSON.stringify(msg.error)));
+    else resolve(msg.result);
+    return;
+  }
+  // 收集页面里的 JS 异常与 console.error：这是"页面白屏/点了没反应"的根因
+  if (msg.method === 'Runtime.exceptionThrown') {
+    consoleErrors.push(msg.params?.exceptionDetails?.exception?.description || 'exception');
+  }
+  if (msg.method === 'Runtime.consoleAPICalled' && msg.params?.type === 'error') {
+    consoleErrors.push(msg.params.args?.map((a) => a.value ?? a.description).join(' ') || 'console.error');
+  }
+});
+
+function send(method, params = {}) {
+  seq += 1;
+  const id = seq;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+}
+
+/** 在页面里求值并取回 JS 值 */
+async function evaluate(expression) {
+  const result = await send('Runtime.evaluate', {
+    expression,
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  if (result.exceptionDetails) {
+    throw new Error(`页面求值异常：${result.exceptionDetails.exception?.description || result.exceptionDetails.text}`);
+  }
+  return result.result.value;
+}
+
+await send('Runtime.enable');
+await send('Page.enable');
+
+/* ─────────────────────────────────────── 验收 ───────────────────────── */
+
+console.log('== 页面加载 ==');
+{
+  await waitFor('界面渲染出生成按钮', () => evaluate(`!!document.querySelector("#generate-button")`));
+
+  const title = await evaluate(`document.title`);
+  check('标题正确', title.includes('恐怖副本'), title);
+
+  const live = await evaluate(`document.querySelector(".model-live")?.textContent.trim()`);
+  check('侧栏显示已接入模型', live?.includes('已接入'), live);
+
+  const bannerHidden = await evaluate(`document.querySelector("#demo-banner")?.hidden`);
+  check('服务可用时隐藏演示横幅', bannerHidden === true);
+
+  // 侧栏额度要接真实计数，不能是写死的 03 / 03
+  const quota = await evaluate(`(() => ({
+    left: document.querySelector("#quota-left")?.textContent.trim(),
+    total: document.querySelector("#quota-total")?.textContent.trim(),
+    note: document.querySelector("#quota-note")?.textContent.trim(),
+  }))()`);
+  check('额度显示真实剩余数', /^\d+$/.test(quota.left || ""), JSON.stringify(quota));
+  check('额度分母来自服务端上限', String(quota.total).includes("/"), JSON.stringify(quota));
+  check('额度不再是示意文案', !String(quota.note).includes("示意"), JSON.stringify(quota));
+
+  const defaultDimension = await evaluate(`document.querySelector("#dimension-select").value`);
+  // 难度是 select（id=quick-level），不是 aria-pressed 的按钮组
+  const defaultLevel = await evaluate(`document.querySelector("#quick-level").value`);
+  const defaultLevelLabel = await evaluate(
+    `document.querySelector("#quick-level").selectedOptions[0]?.textContent.trim()`
+  );
+  check('默认维度是现实层', defaultDimension === '现实层', defaultDimension);
+  check('默认难度是微恐', defaultLevel === '微恐', String(defaultLevel));
+  check('默认难度显示为「新手·微恐」', defaultLevelLabel === '新手·微恐', String(defaultLevelLabel));
+
+  const labels = await evaluate(
+    `Array.from(document.querySelectorAll('#generator-form label[for]')).every((l) => l.textContent.trim().length > 0)`
+  );
+  check('表单标签都有文字', labels === true);
+}
+
+console.log('== 换维度：说明文字要跟着变 ==');
+{
+  const before = await evaluate(`document.querySelector("#dimension-description").textContent`);
+  await evaluate(`(() => {
+    const sel = document.querySelector("#dimension-select");
+    sel.value = "时间夹层";
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  })()`);
+  const after = await evaluate(`document.querySelector("#dimension-description").textContent`);
+  check('维度说明随选择变化', before !== after && after.length > 0, `${before.slice(0, 12)} → ${after.slice(0, 12)}`);
+}
+
+console.log('== 点「开始生成」 ==');
+{
+  await evaluate(`document.querySelector("#generate-button").click()`);
+  await waitFor('状态条进入加载态', () => evaluate(`document.querySelector("#generate-status")?.dataset.state === "loading"`), 8000);
+  check('加载态出现', true);
+
+  // 构造过程控制台：用户等 1-3 分钟时要能看见"在干什么"
+  const consoleVisible = await evaluate(`document.querySelector("#build-console")?.hidden === false`);
+  check('构造控制台自动展开', consoleVisible === true);
+
+  const streamed = await waitFor(
+    '思考增量滚出来',
+    () => evaluate(`(() => {
+      const body = document.querySelector("#console-body");
+      if (!body) return false;
+      const reasoning = body.querySelector(".console-stream.is-reasoning");
+      return Boolean(reasoning && reasoning.textContent.replace("思考", "").trim().length > 2);
+    })()`),
+    20000
+  );
+  check('思考过程实时滚出', streamed === true);
+
+  const hasStages = await evaluate(`document.querySelectorAll("#console-stages .stage-chip").length > 0`);
+  check('阶段提示条出现', hasStages === true);
+
+  await waitFor(
+    '生成完成',
+    () => evaluate(`["success","error","timeout","demo","malformed"].includes(document.querySelector("#generate-status")?.dataset.state)`),
+    30000
+  );
+
+  const consoleText = await evaluate(`document.querySelector("#console-body")?.textContent || ""`);
+  check('控制台里有校验结论', /校验通过|校验未通过/.test(consoleText), consoleText.slice(-120));
+  check('控制台里有耗时汇总', /总耗时/.test(consoleText), consoleText.slice(-120));
+
+  const stageChips = await evaluate(`Array.from(document.querySelectorAll("#console-stages .stage-chip")).map((c) => c.textContent)`);
+  check('阶段走到完成', stageChips.some((t) => t.includes('完成')), JSON.stringify(stageChips));
+
+  // 增量必须合并进同一个流块。
+  // 早先每批 flush 都新建块，屏幕上会出现一排重复的「产出」标签。
+  const blockStats = await evaluate(`(() => {
+    const blocks = Array.from(document.querySelectorAll("#console-body .console-stream"));
+    const kinds = blocks.map((b) => b.dataset.stream);
+    let adjacent = 0;
+    for (let i = 1; i < kinds.length; i++) if (kinds[i] === kinds[i - 1]) adjacent += 1;
+    return { total: blocks.length, adjacent, kinds };
+  })()`);
+  check('相邻同类型增量合并为同一块', blockStats.adjacent === 0, JSON.stringify(blockStats));
+  check('控制台里有产出流', blockStats.kinds.includes('content'), JSON.stringify(blockStats.kinds));
+
+  const state = await evaluate(`document.querySelector("#generate-status").dataset.state`);
+  const statusText = await evaluate(`document.querySelector("#generate-status .status-text").textContent`);
+  check('最终状态是 success', state === 'success', `${state} / ${statusText}`);
+
+  const caseTitle = await evaluate(`document.querySelector("#case-title").textContent`);
+  check('预览换成了模型结果', caseTitle === '十三分钟的回廊', caseTitle);
+
+  const draft = await evaluate(`document.querySelector("#draft-label").textContent`);
+  check('预览标注是模型生成', draft.includes('模型生成'), draft);
+
+  const dimensionTag = await evaluate(`document.querySelector("#case-dimension").textContent`);
+  check('预览维度跟随表单', dimensionTag === '时间夹层', dimensionTag);
+
+  const ruleCount = await evaluate(`document.querySelectorAll("#rule-list li").length`);
+  check('规则渲染出 4 条', ruleCount === 4, String(ruleCount));
+
+  const choiceCount = await evaluate(`document.querySelectorAll(".choice-row").length`);
+  check('关键选择渲染出 2 条', choiceCount === 2, String(choiceCount));
+
+  const endingCount = await evaluate(`document.querySelectorAll(".ending-card").length`);
+  check('结局渲染出 2 个', endingCount === 2, String(endingCount));
+
+  const truth = await evaluate(`document.querySelector("#case-truth").textContent`);
+  check('隐藏真相有内容', truth.length > 20, truth.slice(0, 20));
+}
+
+console.log('== 收藏 ==');
+{
+  await evaluate(`document.querySelector('[data-action="save"]').click()`);
+  await sleep(300);
+  const pressed = await evaluate(`document.querySelector('[data-action="save"]').getAttribute("aria-pressed")`);
+  check('收藏按钮进入已收藏态', pressed === 'true', String(pressed));
+
+  const stored = await evaluate(`JSON.parse(localStorage.getItem("qilu-saved-cases") || "[]").length`);
+  check('收藏写进本地存储', stored === 1, String(stored));
+}
+
+console.log('== 档案库 ==');
+{
+  await evaluate(`document.querySelector('[data-nav="cases"]').click()`);
+  await waitFor('档案库渲染', () => evaluate(`document.querySelectorAll(".library-card").length > 0`), 8000);
+
+  const cards = await evaluate(`document.querySelectorAll(".library-card").length`);
+  check('档案库有内容（收藏+预设）', cards >= 2, String(cards));
+
+  const notice = await evaluate(`document.querySelector(".library-notice")?.textContent || ""`);
+  check('明确说明保存在当前浏览器', notice.includes('当前浏览器'), notice.slice(0, 40));
+
+  const hasGenerated = await evaluate(`Array.from(document.querySelectorAll(".library-card h2")).some((h) => h.textContent === "十三分钟的回廊")`);
+  check('刚生成的副本出现在档案库', hasGenerated === true);
+}
+
+console.log('== 从档案库打开 ==');
+{
+  const opened = await evaluate(`(() => {
+    const card = Array.from(document.querySelectorAll(".library-card")).find((c) => c.querySelector("h2")?.textContent === "十三分钟的回廊");
+    if (!card) return false;
+    card.querySelector("[data-open]").click();
+    return true;
+  })()`);
+  check('找到并点击打开按钮', opened === true);
+
+  await waitFor('回到工作台', () => evaluate(`document.body.dataset.currentView === "workbench"`), 8000);
+  const caseTitle = await evaluate(`document.querySelector("#case-title").textContent`);
+  check('打开的档案就是那一份', caseTitle === '十三分钟的回廊', caseTitle);
+}
+
+console.log('== 搜索档案 ==');
+{
+  await evaluate(`document.querySelector('[data-nav="cases"]').click()`);
+  await waitFor('档案库再次渲染', () => evaluate(`!!document.querySelector("#case-search")`), 8000);
+  await evaluate(`(() => {
+    const input = document.querySelector("#case-search");
+    input.value = "绝对不存在的关键词xyz";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    return true;
+  })()`);
+  await sleep(200);
+  const emptyShown = await evaluate(`document.querySelector("#empty-search")?.classList.contains("is-visible")`);
+  check('搜不到时显示空态提示', emptyShown === true);
+}
+
+console.log('== 键盘可达 ==');
+{
+  await evaluate(`document.querySelector('[data-nav="workbench"]').click()`);
+  await waitFor('回到工作台', () => evaluate(`!!document.querySelector("#generate-button")`), 8000);
+  const focusable = await evaluate(`(() => {
+    const el = document.querySelector("#generate-button");
+    el.focus();
+    return document.activeElement === el;
+  })()`);
+  check('生成按钮可聚焦', focusable === true);
+
+  const enterSubmits = await evaluate(`(() => {
+    const input = document.querySelector("#description-input");
+    input.focus();
+    return document.activeElement === input && input.form !== null;
+  })()`);
+  check('输入框在表单内（回车可提交）', enterSubmits === true);
+}
+
+console.log('== 试玩：有状态、有资源、会失败 ==');
+{
+  await evaluate(`document.querySelector('[data-action="play"]').click()`);
+  await waitFor('试玩视图渲染', () => evaluate(`!!document.querySelector(".play-shell")`), 15000);
+
+  const initial = await evaluate(`(() => {
+    const labels = Array.from(document.querySelectorAll(".play-stat-label")).map((el) => el.textContent);
+    const values = Array.from(document.querySelectorAll(".play-stat strong")).map((el) => el.textContent);
+    return {
+      labels,
+      values,
+      choices: document.querySelectorAll("[data-play-choice]").length,
+      scene: document.querySelector(".play-scene h2")?.textContent,
+    };
+  })()`);
+  check('三条资源都在', JSON.stringify(initial.labels) === JSON.stringify(['理智', '时间', '线索']), JSON.stringify(initial.labels));
+  check('给出了三个行动', initial.choices === 3, String(initial.choices));
+  check('有当前场面', Boolean(initial.scene), String(initial.scene));
+
+  // 开局是抉择回合：给的应该是方向性选项，而不是常规三种
+  const openingChoices = await evaluate(
+    `Array.from(document.querySelectorAll("[data-play-choice]")).map((el) => el.dataset.playChoice)`
+  );
+  check(
+    '抉择回合给谨慎/冒进',
+    openingChoices.includes('careful') && openingChoices.includes('bold') && !openingChoices.includes('force'),
+    JSON.stringify(openingChoices)
+  );
+
+  // 观察一次：线索要涨
+  const clueBefore = await evaluate(`Number(document.querySelectorAll(".play-stat strong")[2].textContent.replace(/\\/.*/, ""))`);
+  await evaluate(`document.querySelector('[data-play-choice="observe"]').click()`);
+  await sleep(300);
+  const clueAfter = await evaluate(`Number(document.querySelectorAll(".play-stat strong")[2].textContent.replace(/\\/.*/, ""))`);
+  check('观察后线索增加', clueAfter === clueBefore + 1, `${clueBefore} -> ${clueAfter}`);
+
+  // 中途存档：动过一步之后 localStorage 里应有这一局的进度
+  const saved = await evaluate(`(() => {
+    const key = Object.keys(localStorage).find((k) => k.startsWith("qilu-play-"));
+    if (!key) return null;
+    const data = JSON.parse(localStorage.getItem(key));
+    return { key, steps: data.choices.length };
+  })()`);
+  check('进度已写进本地存档', Boolean(saved?.key) && saved.steps >= 1, JSON.stringify(saved));
+
+  // 一路撞过去，必须真的输。抉择回合没有"强闯"，就用"铤而走险"顶上。
+  const ended = await waitFor(
+    '试玩结束',
+    () => evaluate(`(() => {
+      const btn = document.querySelector('[data-play-choice="force"]') || document.querySelector('[data-play-choice="bold"]');
+      if (btn) { btn.click(); return ""; }
+      const ending = document.querySelector(".play-ending");
+      return ending ? ending.dataset.kind : "";
+    })()`),
+    30000,
+    150
+  );
+  check('会失败（理智归零）', ended === 'lost', String(ended));
+  check('结算显示结局标题', Boolean(await evaluate(`document.querySelector(".play-ending h2")?.textContent`)), '');
+
+  // 这一局要被记下来：结局屏上的战绩行会从"第一局"变成"已记录 1 局"
+  const recordLine = await waitFor(
+    '对局被记录',
+    () => evaluate(`(() => {
+      const el = document.querySelector("#play-record");
+      const text = el ? el.textContent : "";
+      return /已记录\\s*\\d+\\s*局/.test(text) ? text : "";
+    })()`),
+    15000
+  );
+  check('结局屏显示本副本战绩', /已记录/.test(recordLine), recordLine);
+  check('战绩里有失败计数', /失败\s*1\s*次/.test(recordLine), recordLine);
+
+  // 回放：记录里存了完整选择序列，点开应能逐步重演
+  const hasReplay = await waitFor(
+    '回放入口出现',
+    () => evaluate(`Boolean(document.querySelector("[data-replay-id]"))`),
+    15000
+  );
+  check('结局屏有回放入口', hasReplay === true);
+
+  await evaluate(`document.querySelector("[data-replay-id]").click()`);
+  try {
+    await waitFor('进入回放', () => evaluate(`document.body.dataset.currentView === "replay"`), 8000);
+  } catch (err) {
+    const diag = await evaluate(`(() => ({
+      view: document.body.dataset.currentView,
+      hasReplayControls: Boolean(document.querySelector(".replay-controls")),
+      button: document.querySelector("[data-replay-id]")?.dataset.replayId,
+    }))()`);
+    console.log(`   诊断：${JSON.stringify(diag)}`);
+    throw err;
+  }
+  check('进入回放视图', true);
+
+  const replayStart = await evaluate(`document.querySelector(".replay-progress")?.textContent`);
+  check('回放停在开局', replayStart.trim().startsWith('0 /'), String(replayStart));
+
+  await evaluate(`document.querySelector('[data-replay="next"]').click()`);
+  await sleep(250);
+  await evaluate(`document.querySelector('[data-replay="next"]').click()`);
+  await sleep(250);
+  const replayStep2 = await evaluate(`document.querySelector(".replay-progress")?.textContent`);
+  check('下一步能推进', replayStep2.trim().startsWith('2 /'), String(replayStep2));
+
+  await evaluate(`document.querySelector('[data-replay="end"]').click()`);
+  await sleep(250);
+  const replayEnded = await evaluate(`Boolean(document.querySelector(".play-ending"))`);
+  check('跳到结算能看到结局', replayEnded === true);
+
+  await evaluate(`document.querySelector('[data-replay="exit"]').click()`);
+  await waitFor('退出回放', () => evaluate(`document.body.dataset.currentView === "play"`), 10000);
+  check('能退出回放回到试玩', true);
+
+  // 再来一次要复位
+  await evaluate(`document.querySelector('[data-play="restart"]').click()`);
+  await sleep(300);
+  const restarted = await evaluate(`(() => ({
+    ended: Boolean(document.querySelector(".play-ending")),
+    choices: document.querySelectorAll("[data-play-choice]").length,
+  }))()`);
+  check('再来一次回到可行动状态', restarted.ended === false && restarted.choices === 3, JSON.stringify(restarted));
+
+  // 回到副本
+  await evaluate(`document.querySelector('[data-play="back"]').click()`);
+  await waitFor('回到工作台', () => evaluate(`document.body.dataset.currentView === "workbench"`), 10000);
+  check('能回到工作台', (await evaluate(`document.body.dataset.currentView`)) === 'workbench');
+}
+
+console.log('== 手机布局 ==');
+{
+  // 按 iPhone 尺寸模拟，检查横向溢出——这是手机端最常见的破版
+  await send('Emulation.setDeviceMetricsOverride', {
+    width: 390,
+    height: 844,
+    deviceScaleFactor: 2,
+    mobile: true,
+  });
+  // 前面的交互把页面滚下去了，量布局前先回顶部，否则 top 会是负值
+  await evaluate(`window.scrollTo(0, 0)`);
+  await sleep(500);
+
+  const overflow = await evaluate(`document.documentElement.scrollWidth - window.innerWidth`);
+  check('手机宽度下没有横向溢出', overflow <= 1, `溢出 ${overflow}px`);
+
+  const buttonVisible = await evaluate(`(() => {
+    const el = document.querySelector("#generate-button");
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.bottom <= window.innerHeight + 1;
+  })()`);
+  check('生成按钮在首屏内可见', buttonVisible === true);
+
+  const layout = await evaluate(`(() => {
+    const sb = document.querySelector(".sidebar");
+    const r = sb.getBoundingClientRect();
+    return {
+      width: Math.round(r.width),
+      height: Math.round(r.height),
+      top: Math.round(r.top),
+      viewport: window.innerWidth,
+      hidden: r.width < 1 || getComputedStyle(sb).visibility === "hidden",
+    };
+  })()`);
+  // 窄屏的设计是「侧栏重排成整宽顶部导航条」，不是隐藏。
+  // 所以这里接受两种合理形态：真隐藏，或者整宽横向条（顶部对齐）。
+  const reflowedBar = layout.width >= layout.viewport - 2 && layout.height > 0 && layout.top >= -1;
+  check('窄屏下侧栏重排为顶部导航条', layout.hidden || reflowedBar, JSON.stringify(layout));
+
+  const navUsable = await evaluate(`(() => {
+    const btn = document.querySelector('[data-nav="cases"]');
+    if (!btn) return false;
+    const r = btn.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.top >= 0 && r.left >= 0;
+  })()`);
+  check('窄屏下导航按钮仍可点击', navUsable === true);
+
+  // 手机上顺序必须是 表单 → 构造过程 → 预览 → 热门推荐。
+  // 热门推荐被移进左栏后靠 display:contents + order 重排，
+  // 一旦这块失效，用户会先看到"推荐"卡片而看不到自己刚生成的副本。
+  const mobileOrder = await evaluate(`(() => {
+    const y = (sel) => {
+      const el = document.querySelector(sel);
+      return el ? Math.round(el.getBoundingClientRect().top + window.scrollY) : null;
+    };
+    return { form: y(".builder-panel"), preview: y("#case-preview"), recent: y(".recent-section") };
+  })()`);
+  check(
+    '窄屏顺序：表单 → 预览 → 热门推荐',
+    mobileOrder.form < mobileOrder.preview && mobileOrder.preview < mobileOrder.recent,
+    JSON.stringify(mobileOrder)
+  );
+}
+
+console.log('== 手机端生成后要能看见结果 ==');
+{
+  // 实测踩到的问题：状态条和预览面板长在表单下方约两屏，
+  // 手机上点了生成后什么都不动，用户以为没反应（"手机无法预览"）。
+  // 修法是生成开始/结束时把预览滚进视口，这里验证它真的发生了。
+  await evaluate(`window.scrollTo(0, 0)`);
+  await sleep(300);
+
+  // 用预览面板量而不是状态条：状态条 idle 时是 hidden，矩形为 0×0 会误判
+  const previewBefore = await evaluate(`(() => {
+    const el = document.querySelector("#case-preview");
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { top: Math.round(r.top), inView: r.top >= 0 && r.top < window.innerHeight };
+  })()`);
+  check('生成前预览面板在视口外（这正是问题所在）', previewBefore?.inView === false, JSON.stringify(previewBefore));
+
+  await evaluate(`document.querySelector("#generate-button").click()`);
+  await sleep(1500);
+
+  const previewAfter = await evaluate(`(() => {
+    const el = document.querySelector("#case-preview");
+    const r = el.getBoundingClientRect();
+    return { top: Math.round(r.top), inView: r.top >= -2 && r.top < window.innerHeight };
+  })()`);
+  check('生成中预览自动滚进视口', previewAfter.inView === true, JSON.stringify(previewAfter));
+
+  await waitFor(
+    '生成结束',
+    () => evaluate(`["success","error","timeout","demo","malformed"].includes(document.querySelector("#generate-status")?.dataset.state)`),
+    40000
+  );
+
+  const finalVisible = await evaluate(`(() => {
+    const el = document.querySelector("#case-title");
+    const r = el.getBoundingClientRect();
+    return r.top >= 0 && r.top <= window.innerHeight;
+  })()`);
+  check('生成完成后结果标题在视口内', finalVisible === true, String(finalVisible));
+}
+
+console.log('== 320px 小屏 ==');
+{
+  // iPhone SE 一代 / 老安卓是 320 宽，原来 html 的 min-width:360 会强制横向滚动
+  await send('Emulation.setDeviceMetricsOverride', {
+    width: 320,
+    height: 568,
+    deviceScaleFactor: 2,
+    mobile: true,
+  });
+  await evaluate(`window.scrollTo(0, 0)`);
+  await sleep(500);
+
+  const layout = await evaluate(`({
+    inner: window.innerWidth,
+    scroll: document.documentElement.scrollWidth,
+    minWidth: getComputedStyle(document.documentElement).minWidth,
+  })`);
+  check('320 宽下没有横向溢出', layout.scroll <= layout.inner, JSON.stringify(layout));
+  check('html 最小宽度已放宽到 320', layout.minWidth === '320px', layout.minWidth);
+
+  await send('Emulation.clearDeviceMetricsOverride');
+  await sleep(300);
+}
+
+console.log('== 演示模式：没有模型服务时的回退 ==');
+{
+  // 起第二个实例，故意不给 LLM 配置，模拟"服务端没接模型"
+  const demoPort = APP_PORT + 1;
+  const demoApp = spawn(process.execPath, [join('server', 'server.mjs')], {
+    stdio: 'inherit',
+    env: {
+      ...process.env,
+      LLM_BASE_URL: '',
+      LLM_KEY: '',
+      LLM_MODEL: '',
+      PORT: String(demoPort),
+      HOST: '127.0.0.1',
+    },
+  });
+  children.push(demoApp);
+
+  await waitFor('演示实例就绪', async () => {
+    const res = await fetch(`http://127.0.0.1:${demoPort}/api/health`);
+    const json = await res.json();
+    return json.configured === false;
+  }, 15000);
+
+  await send('Page.navigate', { url: `http://127.0.0.1:${demoPort}/` });
+  await sleep(1200);
+  await waitFor('演示实例界面就绪', () => evaluate(`!!document.querySelector("#generate-button")`), 15000);
+
+  const badge = await evaluate(`document.querySelector(".model-live")?.textContent.trim()`);
+  check('侧栏显示静态演示', badge?.includes('静态演示'), badge);
+
+  const bannerVisible = await evaluate(`document.querySelector("#demo-banner")?.hidden === false`);
+  check('演示横幅可见', bannerVisible === true);
+
+  await evaluate(`document.querySelector("#generate-button").click()`);
+  await waitFor(
+    '回退到演示生成',
+    () => evaluate(`document.querySelector("#generate-status")?.dataset.state === "demo"`),
+    15000
+  );
+  const demoText = await evaluate(`document.querySelector("#generate-status .status-text").textContent`);
+  check('状态条说明未调用模型', demoText.includes('未调用模型') || demoText.includes('演示'), demoText.slice(0, 40));
+
+  const stillHasPreview = await evaluate(`!!document.querySelector("#case-title")?.textContent`);
+  check('回退后仍有可用预览', stillHasPreview === true);
+
+  const draft = await evaluate(`document.querySelector("#draft-label").textContent`);
+  check('预览标注为演示样例', draft.includes('演示'), draft);
+
+  // 回到带服务的实例，确认后续断言环境干净
+  await send('Page.navigate', { url: `http://127.0.0.1:${APP_PORT}/` });
+  await sleep(800);
+}
+
+console.log('== 页面无 JS 异常 ==');
+{
+  check('没有未捕获异常或 console.error', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
+}
+
+console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
+
+/* ─────────────────────────────────────── 收尾 ───────────────────────── */
+
+try {
+  ws.close();
+} catch {
+  /* ignore */
+}
+for (const child of children) {
+  try {
+    child.kill();
+  } catch {
+    /* ignore */
+  }
+}
+await sleep(300);
+try {
+  rmSync(profile, { recursive: true, force: true });
+} catch {
+  /* 占用中就算了，临时目录系统会清 */
+}
+process.exitCode = fail === 0 ? 0 : 1;
+
+

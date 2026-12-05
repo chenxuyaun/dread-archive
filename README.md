@@ -1,0 +1,692 @@
+# 歧路档案 · 恐怖副本生成器
+
+中文暗黑哥特风格的恐怖副本生成站点。原生 HTML / CSS / JavaScript，外加一个零依赖的
+Node 生成服务。装配完成后，工作台的「开始生成」会真实调用模型，产出可直接开团的副本档案。
+
+线上：**<https://horror.yuncai.site/>**
+
+**没配置模型时站点照常可用**：页面明确显示「演示模式」，生成回退到预设样例，不会假装调用过模型。
+
+---
+
+## 一、最快跑起来
+
+```bash
+# 1. 装依赖（本项目零第三方依赖，这步只是确认环境）
+node -v            # 需要 Node 20+，推荐 22+
+
+# 2. 配模型
+cp .env.example .env
+#    编辑 .env，至少填这三项：LLM_BASE_URL / LLM_KEY / LLM_MODEL
+
+# 3. 构建静态产物（src/ → dist/）
+npm run build
+
+# 4. 启动（同时提供页面和 /api/generate）
+npm start
+```
+
+打开 <http://127.0.0.1:18730/> 即可。
+
+**先看演示模式**（不配任何模型）：
+
+```bash
+npm run build && npm run start:demo
+```
+
+此时页面会显示「静态演示」徽标与横幅，点生成会回退到预设样例，并明确提示未调用模型。
+
+---
+
+## 二、环境变量
+
+全部在 `.env` 里，**该文件已在 `.gitignore` 中，不要提交**。密钥只存在于服务端，
+前端与浏览器本地存储里都不会出现。
+
+| 变量 | 必填 | 说明 |
+| --- | --- | --- |
+| `LLM_BASE_URL` | 是 | OpenAI 兼容端点，**只写到 `/v1`**，程序自己拼 `/chat/completions` |
+| `LLM_KEY` | 是 | 模型密钥 |
+| `LLM_MODEL` | 是 | 模型名。建议用非推理模型（`deepseek-chat` 这类） |
+| `TEMPERATURE` | 否 | 默认 `0.85`。太低副本会套路化，太高规则会自相矛盾 |
+| `MAX_TOKENS` | 否 | **建议留空**。留空 = 不发送该字段，交给上游默认值 |
+| `DAILY_CAP` | 否 | 每日生成总次数，默认 200（按北京时间自然日重置） |
+| `RATE_PER_IP` | 否 | 每 IP 每小时次数，默认 20 |
+| `RETRIES` | 否 | 结构化校验不过时自动重试次数，默认 1 |
+| `UPSTREAM_TIMEOUT_MS` | 否 | 上游超时，默认 300000（5 分钟） |
+| `PORT` | 否 | 默认 18730 |
+| `HOST` | 否 | 默认 127.0.0.1（生产环境交给 nginx 反代） |
+
+### 为什么 `MAX_TOKENS` 建议留空
+
+推理型模型（Agents-A1、DeepSeek-R1 等）会先花几千 token 思考，正文只占几百。
+如果自己拍一个 3200 的上限，思考一多正文就被挤空——表现为
+`finish_reason=length` 且 `content` 为空，前端看到的是"模型把预算全花在思考上了"。
+留空交给上游决定就没有这个问题。
+
+代价是推理模型很慢：实测生成一份副本要 **2–5 分钟**。想要网页体验，请换非推理模型。
+
+---
+
+## 三、目录结构
+
+```
+apps/dread-archive/
+├── index.html            页面骨架（单一入口，视图由 JS 渲染到 #view-root）
+├── src/
+│   ├── app.js            全部前端逻辑：视图、表单、生成状态机、档案库
+│   └── styles.css        视觉与响应式
+├── assets/               背景图与副本封面（构建时拷进 dist/）
+├── scripts/build.mjs     构建：src/ + index.html + assets/ → dist/
+├── dist/                 构建产物（.gitignore 忽略，由 npm run build 生成）
+├── server/
+│   ├── catalog.mjs       维度、难度、恐怖来源等**唯一配置来源**
+│   ├── prompt.mjs        由参数组装提示词
+│   ├── validate.mjs      模型输出校验与归一化
+│   └── server.mjs        HTTP 服务：/api/generate、/api/meta、/api/health、静态文件
+├── test/
+│   ├── selftest.mjs      纯逻辑自检（不需要模型、不需要网络）
+│   ├── integration.mjs   假上游跑通整条接入链路
+│   ├── browser.mjs       无头 Chrome 真实点击验收
+│   └── mock-upstream.mjs 可独立启动的假模型上游
+├── .env.example          环境变量模板
+└── DEVELOPMENT_PROMPT.md 本项目的需求说明（原样保留）
+```
+
+---
+
+## 四、产品规则是怎么落地的
+
+这一节说明「为什么代码要这么分」，改之前值得读一遍。
+
+### 维度与难度是两个独立参数
+
+- **难度**（`server/catalog.mjs` 的 `DIFFICULTIES`）只管三件事：压力强度、后果可逆性、
+  允不允许死亡倒计时这类硬压力。**不会**影响维度。
+- **维度**（`DIMENSIONS`）管世界层级，每个维度带四组字段：
+  `sense`（地点长什么样）、`law`（空间/时间规律）、`clue`（线索形式）、`escape`（怎么离开）。
+  这四组会被**逐条写进提示词**，并要求模型写进 `intro` / `mechanism` / `rules` / `endings`。
+  所以维度不是标签，它真的改写了生成结果。
+- 首次默认固定为 **新手·微恐 + 现实层**，写在 `DEFAULTS` 里，改默认只改这一处。
+
+### 新手·微恐的硬约束
+
+`DIFFICULTIES[0].forbidden` 明确禁止：血腥与身体伤害、死亡倒计时、没有任何提示就发生的惩罚、
+无法通过观察验证的规则。这四条会原样进入提示词，不靠模型自觉。
+提高难度时 `forbidden` 逐级放宽，`consequence` 逐级变重。
+
+### 生成结果必须自洽
+
+系统提示词要求十项内容互为投影（地点 / 维度 / 任务 / 恐怖来源 / 机制 / 规则 / 真相 /
+选择 / 收益 / 代价 / 结局），并给出可执行的自检方法。校验器则会硬拦三类问题：
+
+1. 字段缺失或过短；
+2. 规则条数不合理；
+3. **规则互相取反**——把一条规则取反当第二条（`必须在路口左转` + `禁止在路口左转`）。
+   那不是矛盾而是无解，玩家一眼看出不可能同时遵守，副本立刻失去意义。
+
+第 3 条的判据是从真实产物里量出来的，实测阈值见 `validate.mjs` 的注释与
+`test/selftest.mjs` 的用例。注意它刻意**不看极性**的那条更严（0.85），
+因为「请立刻上车 / 请立刻下车」两条都没有否定词。
+
+失败时会自动重试一次（`RETRIES=1`），仍失败就如实告诉用户是哪一段不合格。
+
+---
+
+## 五、接口
+
+### `POST /api/generate`
+
+请求体只认这些字段，其余忽略，字符串一律截断：
+
+```json
+{
+  "dimension": "时间夹层",
+  "difficulty": "微恐",
+  "place": "钟楼废墟",
+  "fear": "时间与因果",
+  "task": "寻找遗失的钥匙",
+  "type": "恐怖探索",
+  "size": "中型副本",
+  "style": "中式恐怖",
+  "prompt": "可选，最多 220 字",
+  "title": "可选，最多 40 字",
+  "mechanism": "可选，最多 180 字",
+  "cost": "可选，最多 80 字"
+}
+```
+
+成功：
+
+```json
+{ "ok": true, "record": { "...": "..." }, "attempts": 1 }
+```
+
+失败一律 HTTP 200 + `ok:false` + `kind`，前端据此显示不同状态：
+
+| kind | 含义 | 前端表现 |
+| --- | --- | --- |
+| `unconfigured` | 服务端没配模型 | 切演示模式并明说 |
+| `quota` / `ratelimit` | 额度用尽 / 太快 | 提示稍后再试 |
+| `auth` | 密钥无效 | 提示管理员检查 |
+| `timeout` | 上游超时 | 提示重试 |
+| `truncated` | 输出预算被思考吃光 | 提示需要放宽上限 |
+| `empty` | 模型返回空 | 提示重试 |
+| `upstream` / `server` | 上游或服务端错误 | 提示重试 |
+| `malformed` | 结构不合格，带 `field`/`message` | 说出缺哪一段 |
+| `mirrored-rules` | 规则互相取反 | 建议换维度重试 |
+
+`record` 的字段与前端渲染一一对应：`title / intro / place / dimension / task / fear /
+difficulty / type / size / style / mechanism / rules[] / truth / keyChoices[] /
+endings[] / reward / cost / image / id / label / source / generatedAt`。
+
+### `GET /api/meta`
+
+返回维度（含 `world` 一句定位）、难度（含 `label`/`tone`）、恐怖来源、风格、规模、任务、
+地点列表，以及 `defaultDimension` / `defaultDifficulty`。前端与测试都用它，避免两边枚举漂移。
+
+### `GET /api/health`
+
+```json
+{ "ok": true, "configured": true, "model": "deepseek-chat",
+  "maxTokens": "upstream-default", "dailyUsed": 0, "dailyCap": 200, "dimensions": 6 }
+```
+
+**不返回密钥**。`configured:false` 时前端进入演示模式。
+
+---
+
+## 六、档案库（收藏与历史）
+
+| 来源 | 存在哪 | 说明 |
+| --- | --- | --- |
+| 云端副本 | 服务端 SQLite，按账号隔离 | 登录后生成的副本自动存入，只有本人可见 |
+| 已收藏 | 浏览器 `localStorage` 的 `qilu-saved-cases` | 用户手动点「收藏副本」，最多 50 份 |
+| 生成历史 | 浏览器 `localStorage` 的 `qilu-history` | 每次生成成功自动记录，最多 30 份 |
+| 预设样例 | 随页面发布 | 5 份，所有人一样 |
+
+未登录时只有后三种，**都只存在于当前浏览器**，换设备或清缓存后不会同步。
+登录后多出「云端副本」，按账号隔离在服务端，换设备登录仍可见。
+
+---
+
+## 六·五、账号与用户隔离（2026-12-05 新增）
+
+### 数据怎么隔离
+
+- 每个副本在服务端有独立主键 `case_key`（UUID），并记录 `user_id`。
+- 所有读写 SQL **都带 `user_id` 条件**，不做「先按 id 查出来再在 JS 里比对归属」——
+  那种写法漏一次就是越权。
+- 配图按副本归属：`/media/<caseKey>/<target>` 会先校验这个 case 属于当前用户，
+  不是自己的一律 404（连「存不存在」都不透露）。
+- 数据库文件、配图目录都在 `DATA_DIR` 下，备份就是拷这个目录。
+
+### 注册与登录
+
+- 邮箱 + 密码（邮箱可选）。密码用 **scrypt 加盐哈希**，存成 `scrypt$N$r$p$salt$hash`。
+- 会话是 **HttpOnly + SameSite=Lax** 的 cookie，30 天有效；库里只存 `sha256(token)`，
+  库被拖走也换不出可用会话。
+- 登录失败**不区分**「用户不存在」和「密码错误」，避免账号枚举；
+  不存在账号时也会跑一次 scrypt，防止用响应时间区分。
+- 所有改状态的接口额外校验 `Origin` 是否同源。
+
+### linux.do 登录（OpenID Connect）
+
+linux.do 的 Connect 是标准 OIDC，实现走授权码 + PKCE：
+
+```
+授权  https://connect.linux.do/oauth2/authorize
+换票  https://connect.linux.do/oauth2/token
+用户  https://connect.linux.do/api/user
+scope openid profile email
+```
+
+启用需要三个环境变量，**缺任意一个前端就不显示 linux.do 按钮**（不会给一个点了就报错的入口）：
+
+```ini
+LINUXDO_CLIENT_ID=...
+LINUXDO_CLIENT_SECRET=...
+LINUXDO_REDIRECT_URL=https://horror.yuncai.site/auth/linuxdo/callback
+```
+
+回调地址必须与 linux.do 后台登记的一致。首次登录会按 `sub` 建账号；
+若邮箱能对上已有的本地账号，会绑定而不是新建。
+
+> **已知环境问题**：这台服务器解析 `linux.do` 会被投毒到境外地址段，直连必然超时。
+> 配置 `OAUTH_PROXY=http://用户:密码@127.0.0.1:7897` 走本机 mihomo 即可（实测 200）。
+> 代理请求是用 `http CONNECT + tls` 自己打的隧道，没有引入第三方库。
+
+---
+
+## 六·六、副本配图（2026-12-05 新增）
+
+一个副本最多配 `IMAGE_MAX` 张图：**1 张场景 + 若干张怪物（实体）**。
+
+### 不需要登录
+
+配图不要求登录。未登录的浏览器会拿到一个 HttpOnly 的游客身份
+（服务端建一个隐藏账号 `guest_<随机串>`，没有密码、不能登录），
+副本与图片挂在它名下，隔离规则和登录用户完全一样，别人拿不到。
+
+成本由单独的闸门兜：每人每天 `IMAGE_DAILY_CAP`（默认 12 张）、
+每 IP 每小时 `IMAGE_RATE_PER_IP`（默认 8 张）。游客会在 7 天后自动清理。
+
+> 早先的设计是「配图必须登录」，实测这会把核心体验堵死：
+> 用户生成了完整副本，却因为没登录一张图都没有。改成游客身份后既能用，又不失隔离。
+
+### 为什么拆成独立接口
+
+文字生成 90 秒、每张图 30-60 秒。串在一次请求里，用户要等好几倍的时间才看到任何东西。
+所以 `/api/generate/stream` 只出文字，前端拿到结果后**逐张**调 `/api/illustrate`，
+画好一张填一张，进度写在「副本配图」区。
+
+### 并发保护
+
+配图是串行跑的，一轮可能几分钟。期间用户注册、切视图、或再点一次生成，
+页面会重渲染 —— 旧那一轮的 DOM 引用失效，但它还在跑、还占着锁，
+新一轮直接被挡回，结果一张图都没有（实测踩到）。
+现在每轮带一个令牌，页面上任何重渲染都会 `cancelIllustration()` 作废旧轮次。
+
+### 场景图同时当封面
+
+生成好场景图后，顶部那张**封面大图**会换成它，并挂一个「AI 场景图」标记；
+换副本（换一批 / 打开别的档案）时退回预设素材，避免张冠李戴。
+配图区不再重复显示场景图，只留怪物图。
+
+> 早先封面永远停在预设素材上，用户看到下方配图和自己生成的东西对不上，
+> 直观感受就是「右侧没变成生成的内容」。
+
+### 落盘与鉴权
+- 图存 `DATA_DIR/images/<caseKey>/<target>.webp`，库里只记相对路径。
+  不把 base64 塞库：一张 170KB+，几十个副本就把 SQLite 撑得很难看。
+- 取图走 `/media/<caseKey>/<target>`，必须是自己的副本（登录用户或本浏览器的游客）。
+- 打开已有副本时会**回挂**已画好的图，不重复生成。
+
+### 通道配置
+
+走 OpenAI 兼容的 `/images/generations`，需要返回 `b64_json`：
+
+```ini
+IMAGE_BASE_URL=https://muse.yuncai.site/v1
+IMAGE_KEY=...
+IMAGE_MODEL=muse-image
+IMAGE_SIZE=1024x576
+IMAGE_MAX=4
+```
+
+提示词里强制 `no text`——模型爱往图上写字，中文写出来必是乱码。
+
+---
+
+## 六·七、构造过程实时显示（2026-12-05 新增）
+
+等 1-3 分钟只看到「正在生成」会让人以为卡死。所以把服务端能给的都摊开：
+
+```
+POST /api/generate/stream     ← SSE，边生成边推
+```
+
+| 事件 | 内容 |
+| --- | --- |
+| `stage` | 阶段：组装提示词 → 调用模型 → 解析结构 → 逐字段校验 → 完成 |
+| `log` | 一行日志：参数、重试、耗时、token 用量、校验结论 |
+| `reasoning` | 模型思考增量（真实流式，逐字到达） |
+| `content` | 正文增量（要解析的 JSON） |
+| `usage` | token 用量 |
+| `done` | 完整 record |
+| `error` | 失败原因 |
+
+前端的「构造过程」面板把它们渲染成等宽绿字滚动区，带阶段胶囊、实时计时、收起按钮。
+面板挂在**左侧生成表单下方**——放在预览面板里会把封面挤下去，而左列本来空着一大块。
+
+### 两个实现要点
+
+- **SSE 必须关缓冲**：响应头带 `X-Accel-Buffering: no`，nginx 侧该 location 已有
+  `proxy_buffering off`。否则用户要等到结束才一次性看到全部内容。
+- **DOM 写入要批处理**：模型每秒吐几十个 delta，逐个改 DOM 会把主线程打满。
+  所以增量先进队列，用 `requestAnimationFrame` 合并成一次写入。
+
+> **关于思考语言**：思考语言由模型自身决定。实测 `Agents-A1` 会用英文思考
+> （提示词里要求中文也不听），`deepseek-chat` 这类会跟随中文。
+> 面板上标了「思考语言随模型」，不是可以强制切换的。
+>
+> 正文（`content`）永远是中文——它就是要落成副本档案的那段 JSON。
+
+---
+
+## 七、测试
+```bash
+npm test                    # 纯逻辑自检（73 项）
+npm run test:auth           # 账号、会话、数据隔离（34 项）
+npm run test:integration    # 假上游跑通接入链路（28 项）
+npm run test:stream         # 流式 SSE：增量、阶段、最终结果（26 项）
+npm run test:browser        # 无头 Chrome 基础验收（48 项）
+npm run test:browser:auth   # 账号 + 配图的真实浏览器验收（22 项）
+npm run test:graceful       # 优雅关停（6 项，仅 Linux）
+npm run test:all            # 全部
+```
+
+三套测试都不需要真实模型、不花钱、不依赖外网。
+
+- `selftest` 覆盖：默认参数、24 种维度×难度组合、维度四组字段是否进提示词、难度禁令、
+  JSON 解析、序号剥离、规则取反闸门、结果校验的通过与拒绝、编号稳定性、封面回落。
+- `integration` 覆盖：真实 HTTP 链路、提示词内容、失败形态（空/500/401）、
+  规则取反拦截后自动重试、输入防护（坏 JSON / 超长 / 路径穿越）、health 不泄露密钥。
+- `browser` 覆盖：页面渲染、默认值、换维度联动、点生成→加载→成功→预览更新、
+  收藏写库、档案库出现、从档案库打开、搜索空态、键盘可达、手机布局、
+  无模型时的演示回退、页面无 JS 异常。
+
+---
+
+## 八、部署
+
+线上地址：**<https://horror.yuncai.site/>**（由 `dread-archive.service` 提供服务，
+nginx 反代到 `127.0.0.1:18730`）。
+
+一键部署：
+
+```bash
+node tools/deploy.mjs --dry-run   # 先看会做什么
+node tools/deploy.mjs             # 真部署
+```
+
+脚本按顺序做五件事：本地自检 → 构建 → 打包上传 → 远端安装（代码 + systemd +
+nginx 上游端口）→ 公网实测。任何一步失败就中止，不会假装成功。
+
+几个刻意为之的细节：
+
+- **只改 nginx 的 `proxy_pass` 端口**，不碰证书与 443 段，避免把已签好的证书配置弄坏。
+- 替换 `/srv/dread-archive` 前先备份成 `.bak-<时间戳>`，回滚就是 `mv` 回来。
+- `/etc/dread-archive/dread.env` **只在缺失时创建**，之后不会覆盖服务器上手工填的密钥。
+- 公网实测会检查标题里是否含「歧路档案」，防止 nginx 还指向旧服务时误报成功。
+
+手工部署（不用脚本时）：
+
+```bash
+npm run build
+tar -czf /tmp/dread.tgz dist server package.json
+scp /tmp/dread.tgz 124:/tmp/ && ssh 124 'sudo rm -rf /srv/dread-archive && ...'
+# 服务器上再配 systemd unit 与 nginx 反代
+```
+
+nginx 侧要点：`proxy_read_timeout` 必须**大于** `UPSTREAM_TIMEOUT_MS`，
+否则 nginx 先断、用户看到 504 而后台还在花钱。当前配的是 330s / 300s。
+
+---
+
+## 九、上线后修的两个问题（2026-12-05）
+
+这两个都是线上真实反馈，根因和修法记在这里，避免重犯。
+
+### 1. 用户点生成时收到 502，看起来像"生成失败"
+
+**不是代码 bug，是部署动作造成的。** nginx 日志：
+
+```
+09:46:44 POST /api/generate 502
+upstream prematurely closed connection while reading response header from upstream
+```
+
+那一刻正好在 `systemctl restart`。一次生成要 1-5 分钟，重启直接把进程杀掉，
+正在等的请求就被拦腰切断。
+
+**修法两层：**
+
+- 服务端收到 `SIGTERM` 后停止接受新连接，把进行中的请求做完再退出
+  （`server.mjs` 的 `shutdown()`）。
+- systemd 给足停止时间：`TimeoutStopSec=330`，否则还是会被 SIGKILL。
+- 前端补一条：nginx 返回 502/503/504 时是 HTML 不是 JSON，
+  现在会明确说「生成服务正在重启，本次没有扣额度」，而不是「返回了无法解析的内容」。
+
+**验证**：`test/graceful.mjs` 用慢速假上游复现该场景——请求跑到一半发 SIGTERM，
+断言请求仍返回 200 和完整结果。⚠️ 该用例只能在 Linux 跑（Windows 没有真信号，
+`kill('SIGTERM')` 实际是强制终止），部署后在服务器上执行。
+
+### 2. 手机端「无法预览」
+
+**先排除了一个假象**：整页截图里封面是黑的，但用 `Page.captureScreenshot`
+带 `captureBeyondViewport` 时会丢图，实际 `document.images` 5/5 全部加载成功。
+所以不是图片问题，也不是横向溢出（320/360/390/414 实测 `scrollWidth == innerWidth`）。
+
+**真正原因**：状态条和预览面板长在表单下方约两屏。手机上点「开始生成」后，
+屏幕上只有按钮文字变化，等 1-3 分钟期间看不到任何反馈，自然会认为没反应。
+
+**修法：**
+
+- 生成开始、成功、失败时把预览面板滚进视口（仅窄屏，桌面端不动）。
+- `html/body` 的 `min-width` 从 360 放宽到 320（iPhone SE 一类小屏不再强制横向滚动）。
+- 窄屏封面标签改单行省略，原来会换行挤住标题。
+
+**验证**：`test/browser.mjs` 里新增两条断言——生成前预览在视口外、
+生成中自动滚进视口；以及 320 宽无横向溢出。`tools/probe-live.mjs`
+可在真实线上按手机尺寸点一次生成，输出每一步的几何位置。
+
+---
+
+## 九·五、数据备份与恢复（2026-12-05 新增）
+
+### 为什么不能直接 `cp dread.db`
+
+数据库是 WAL 模式：`dread.db` 可能只有几 KB，真正的数据还在 `dread.db-wal` 里。
+**直接拷主文件会得到"看起来正常、实际丢数据"的库。**
+所以备份走 `VACUUM INTO`，它会读出完整内容（含 WAL）写成一个自洽的新库。
+
+### 每天自动备份
+
+| 单元 | 作用 |
+| --- | --- |
+| `dread-backup.timer` | 每天 03:30（本地时区），`Persistent=true` 补跑错过的 |
+| `dread-backup.service` | 跑 `tools/backup.mjs`，`User=www-data`，只放行备份目录可写 |
+
+产物在 `/srv/dread-archive-backups`：
+
+- `dread-<时间戳>.db` —— 一致性快照，保留 7 份
+- `images-<时间戳>.tar.gz` —— 配图包，保留 3 份
+- `latest.json` —— 最近一次的行数与 sha256
+
+### 部署前快照
+
+`tools/deploy.mjs` 在重启服务前会跑一次 `--quick`（只快照数据库，不打包配图），
+文件名带 `predeploy-` 前缀，保留 3 份。代码回滚有 `.bak`，数据回滚靠它。
+
+### 手工执行
+
+```bash
+npm run backup          # 数据库 + 配图
+npm run backup:quick    # 只数据库（快）
+node tools/backup.mjs --dir /somewhere --keep-db 14
+```
+
+### 恢复（危险操作）
+
+```bash
+# 先看会做什么，不动手
+sudo /usr/local/bin/node22 tools/restore-backup.mjs /srv/dread-archive-backups/dread-20261205-033000.db
+
+# 确认无误再加 --yes
+sudo /usr/local/bin/node22 tools/restore-backup.mjs /srv/dread-archive-backups/dread-20261205-033000.db --yes
+```
+
+恢复流程：校验快照 → 给当前库拍一张 `pre-restore-` 后悔药 → 停服务 →
+覆盖 `dread.db` 并**删掉 `-wal/-shm`**（旧 WAL 套新库会直接损坏）→ 起服务 → 查 `/api/health`。
+
+> **边界**：备份与源库同盘，防的是误删与逻辑损坏，**不防磁盘故障**。
+> 要做异地容灾得另配对象存储，本期没做。
+
+---
+
+## 九·六、额度落库（2026-12-05 新增）
+
+生成额度与配图额度原来存在进程内存里，**部署一次重启就归零**，等于可以无限刷。
+现在落到 `usage_daily` 表：
+
+```sql
+usage_daily(day, scope, actor, used, updated_at)   -- 主键 (day, scope, actor)
+```
+
+- `scope='generate'`、`actor='site'` —— 站级每天上限（`DAILY_CAP`）
+- `scope='image'`、`actor=<userId>` —— 每人每天配图上限（`IMAGE_DAILY_CAP`）
+- `day` 用北京时间日期，与服务端 `beijingDayKey()` 同一口径
+
+每 IP 每小时的闸门仍是内存实现 —— 它本来就是短窗口，重启清零无所谓（代码里有注释）。
+游客账号被清理时，它的用量行一并删除；用量行本身保留 30 天便于排查。
+
+实测：生成一次 → `dailyUsed:1` → `systemctl restart` → 仍是 `dailyUsed:1`。
+
+---
+
+## 九·七、改密码与找回（2026-12-05 新增）
+
+项目**没有接邮件服务**，所以「忘记密码发邮件」这条路不存在。用两条无邮件路径替代：
+
+### 已登录改密码
+
+账号页 →「修改密码」：要输当前密码 + 新密码两遍。
+
+- 必须验旧密码（防止会话被劫持后直接改掉）
+- 成功后**吊销其它设备的会话**，但保留当前这条 —— 不把自己踢下线
+- linux.do 账号没有本地密码，页面会显示说明而不是一个点了就报错的表单
+
+接口：`POST /api/auth/password`，body `{ currentPassword, newPassword }`。
+
+### 忘记密码：服务器上重置
+
+```bash
+sudo DATA_DIR=/srv/dread-archive/data /usr/local/bin/node22 \
+  /srv/dread-archive/tools/reset-password.mjs <用户名>
+```
+
+密码交互输入、不回显、不进口令历史。重置后该账号**全部会话失效**，所有设备需重新登录。
+
+> CLI 里有个坑值得记：管道喂入时可能一次送来「密码\n密码\n」两行，
+> 第一次读到换行就返回会把剩下的丢掉，第二次永远等不到输入。
+> 实现里做了跨次缓冲，终端和管道两种模式行为一致。
+
+---
+
+## 九·八、编辑已生成副本（2026-12-05 新增）
+
+预览面板 →「编辑」→ 抽屉里改文字，保存后**重新跑一遍校验**。
+
+可改字段：`title / intro / task / mechanism / truth / reward / cost / rules[]`
+
+故意不可改：`place / dimension / difficulty / type / size / style`。
+这些会改变副本编号与封面，改它们等于换了另一份副本 —— 要换就重新生成。
+服务端按白名单过滤，客户端塞进来也会被忽略。
+
+其它约束：
+
+- 编号、封面、来源标记跟着原记录走，编辑文字不会让他们漂移
+- `cases` 表新增 `updated_at`（启动时自动迁移），档案库能显示「改过」
+- 编辑保存后仍会跑 `validateRecord`：字数不足、规则太少、镜像规则都会被拒
+
+接口：`PATCH /api/cases/:key`，只接受上面白名单里的字段。
+
+---
+
+## 九·九、试玩：有状态、有资源、会失败（2026-12-05 新增）
+
+预览面板 →「试玩」。不是读故事，是真的会输的解谜。
+
+### 三条资源，互相拉扯
+
+```
+理智 SANITY   归零即失败
+时间 TIME     每回合消耗，归零结算（不是失败，看带着多少线索出来）
+线索 CLUE     决定结局质量，只有「观察」能拿
+```
+
+### 三种行动
+
+| 行动 | 代价 |
+| --- | --- |
+| 观察 | 时间 -1，线索 +1（拿线索的唯一方式） |
+| 守规矩 | 时间 -1；线索 ≥2 时理智 +1，否则 -1 |
+| 强闯 | 时间不变，理智 -2 |
+
+每 3 回合一次**规则判定**：线索 ≥2 站得住（理智 +1），否则 -2。
+
+核心张力：想拿好结局要多观察，但观察吃时间；强闯省时间却烧理智。
+所以不存在"全选同一个"的必胜路线 —— 全守规矩必崩（永远没线索），
+全强闯 4 次理智归零。这是它算谜题而不是点击流程的原因。
+
+### 抉择回合：选择真的影响结果
+
+开局和第 3、6 回合是**抉择回合**，给的是两个方向性选项，而不是常规三种：
+
+| 选项 | 代价 | 倾向 |
+| --- | --- | --- |
+| 谨慎行事 | 时间 -1；线索够理智 +1，不够 -1 | +1 |
+| 铤而走险 | 时间不变，理智 -1，线索 +1 | -1 |
+
+倾向（stance）会累计，并在两处改变结果：
+
+1. **「勉强离开」这一档**：谨慎走第一个结局，冒进走最后一个 —— 线索相同、选择不同，结局不同。
+2. **一路冒进（倾向 ≤ -2）**：就算线索够，也会从「最好结局」降到「勉强离开」——撞大运不算通关。
+
+这让 `keyChoices` 从叙事装饰变成了真正的分支。
+
+### 中途存档
+
+每走一步都把选择序列写进浏览器 `localStorage`（键按副本区分，7 天过期）。
+刷新或关掉页面后再点「试玩」，会从上次那一步接着走。
+
+结局、重开、离开副本都会清掉存档，不会残留半局进度。
+换设备不同步 —— 存的是本地。
+
+> 实测踩到：刷新后页面停在样例副本，必须先打开自己的云端副本，
+> 存档键才命中（键是 `caseKey`）。这不是 bug，但值得知道。
+
+### 实现
+
+- 引擎 `src/play-engine.mjs` 是**纯函数**：`createRun / applyChoice / currentEncounter / choicesFor`，
+  不碰 DOM，同一个选择序列必然得到同一个结局（没有随机数），可直接单测与复盘。
+- 数值集中在 `src/play-config.mjs`（初始理智按难度、线索上限、判定阈值），
+  引擎与测试引用同一份常量，避免"引擎写 10、测试写 8"。
+- 前端用动态 `import('/play-engine.mjs')` 懒加载，不进首屏包。
+- 回合编排：开局与每 3 回合用 `keyChoices` 出主线抉择，其余回合轮转 `entities` 遭遇；
+  线索够时遭遇会显示破绽（`tell`）。
+- 结算对到 `record.endings`：成功/勉强 → 第一个结局，失败/空手 → 最后一个。
+
+> 服务端 MIME 表必须显式声明 `.mjs`。漏了会以 `application/octet-stream` + `nosniff` 返回，
+> 浏览器拒绝执行，动态 import 直接失败（第一版就踩了这个）。
+
+### 对局记录
+
+每局结束（**失败也算**）自动写一条 `plays`，存的是「选择序列 + 结算结果」。
+因为引擎确定性，有序列就能原样复现那一局，不需要存中间状态。
+
+```sql
+plays(id, case_key, user_id, record_id, title, difficulty,
+      choices JSON, turns, clue, sanity, time_left,
+      ending_kind, ending_title, created_at)
+```
+
+- `case_key` 可空：游客或在本地样例上试玩时没有服务端副本。
+- 记录按 **副本 + 人** 统计：换副本互不影响（难度和线索上限不同，混在一起没有意义）。
+- 结局屏会显示「本副本已记录 N 局 · 通关率 X% · 平均线索 Y（最好 a 次 / 失败 b 次）」。
+- 删除副本时记录级联清掉；游客被清理时同理。
+
+接口：`POST /api/plays`（写）、`GET /api/plays?caseKey=`（读 + 统计）。
+
+### 回放
+
+结局屏的「最近对局」列表里，每一条都能点开回放。
+
+回放**不存每回合快照**：因为引擎是确定性的，只要有选择序列就能原样重演。
+`replayToStep(record, choices, step)` 把序列的前 `step` 步跑一遍，得到那一刻的完整状态
+（理智/时间/线索/场面/日志），所以「上一步 / 下一步 / 跳到结算」都只是换个 step 重算。
+
+这样记录的体积只有几十字节，而回放和当时逐帧一致 —— 测试里直接断言
+「同序列两次结果完全一致」和「第 N 步 == 手动执行前 N 步」。
+
+---
+
+## 十、已知未完成项
+- **生成速度**：用推理模型时一次 2–5 分钟，网页体验偏慢。换非推理模型可降到 20–40 秒。
+- **没有编辑能力**：生成结果只能看和复制，不能在工作台里逐字段改。
+- **结局没有可玩推演**：只输出结局分支文本，还没有"选项推进 + 数值 + 收敛"的游玩模式。
+- **没有分享链接**：档案只能复制文本，不能生成固定链接给别人看。
+- **限流是单实例内存态**：多实例部署时每 IP 额度不会共享。
+- **备份不防磁盘故障**：与源库同盘，异地备份未做。
+- **没有密码找回**：没有邮件服务，忘了密码只能由管理员在服务器上重置（待实现）。

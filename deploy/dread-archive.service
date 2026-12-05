@@ -1,0 +1,40 @@
+[Unit]
+Description=Dread Archive - horror dungeon generator (horror.yuncai.site)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/srv/dread-archive
+# 用 /usr/local/bin/node22：node:sqlite 需要 Node 22+，
+# 系统自带的 /usr/bin/node 是 v20，没有这个内置模块。
+ExecStart=/usr/local/bin/node22 /srv/dread-archive/server/server.mjs
+EnvironmentFile=/etc/dread-archive/dread.env
+# 数据库与配图都落在这里：备份就是拷这个目录
+Environment=DATA_DIR=/srv/dread-archive/data
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=dread
+
+# 一次生成要 1-5 分钟。重启时如果直接 SIGKILL，正在等的用户会收到 502
+# （实测踩到过）。这里给足停止时间，让进程把手上的请求做完再退。
+# 服务端自己也会在收到 SIGTERM 后停止接新请求并等待，两者配套。
+KillSignal=SIGTERM
+TimeoutStopSec=330
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+# ProtectSystem=strict 会把整个文件系统设成只读，
+# 数据目录必须显式放行，否则 SQLite 报 "unable to open database file"（踩过）
+ReadWritePaths=/srv/dread-archive/data
+CapabilityBoundingSet=
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

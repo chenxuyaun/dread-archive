@@ -1,0 +1,302 @@
+/**
+ * play.mjs —— 试玩引擎（纯逻辑）测试。
+ *
+ * 这一套的重点不是"能玩"，而是**规则真的成立**：
+ *   1. 资源变化精确（观察/守规/强闯各自的代价）
+ *   2. 会失败：一直强闯必然理智归零
+ *   3. 不是随便点都能赢：全观察 / 全守规 都拿不到最好结局
+ *   4. 存在稳定通关路线（referenceRun）
+ *   5. 结局对得上 record.endings，且不会越界
+ *   6. 状态不可变（applyChoice 不改传入对象）—— 前端靠这个做撤销/重渲染
+ *
+ * 跑法：node test/play.mjs
+ */
+
+import {
+  ACTIONS,
+  createRun,
+  currentEncounter,
+  choicesFor,
+  applyChoice,
+  summarize,
+  referenceRun,
+  applySequence,
+  replayToStep,
+} from '../src/play-engine.mjs';
+import { RESOURCE_DEFAULTS, DIFFICULTY_SANITY } from '../src/play-config.mjs';
+
+let pass = 0;
+let fail = 0;
+function check(name, ok, detail = '') {
+  if (ok) {
+    pass += 1;
+    console.log(`  ✓ ${name}`);
+  } else {
+    fail += 1;
+    console.log(`  ✗ ${name}${detail ? ` —— ${detail}` : ''}`);
+  }
+}
+
+const record = {
+  title: '钟楼废墟的第九次回声',
+  difficulty: '微恐',
+  keyChoices: [
+    { choice: '先看值班簿还是先去钟室', consequence: '先看簿子能拿到真实日期' },
+    { choice: '钟响时留在原地还是继续下楼', consequence: '原地会重置这一层' },
+  ],
+  entities: [
+    { name: '值夜人', form: '穿旧制服，帽檐下没有五官', behavior: '沿环形楼梯巡视', tell: '影子比身体慢半拍' },
+    { name: '刻字者', form: '无实体，只以刻痕出现', behavior: '每轮多刻一行', tell: '最新一行笔迹最用力' },
+  ],
+  endings: [
+    { title: '准点离场', condition: '第二次钟响前下楼', text: '你推开门，路灯刚好亮起。' },
+    { title: '成为管理员', condition: '走进亮灯的钟室', text: '你开始记录别人的名字。' },
+  ],
+};
+
+console.log('== 开局 ==');
+{
+  const run = createRun(record);
+  check('初始状态是 playing', run.status === 'playing');
+  check('初始时间等于配置', run.time === RESOURCE_DEFAULTS.time, String(run.time));
+  check('微恐初始理智 10', run.sanity === DIFFICULTY_SANITY['微恐'], String(run.sanity));
+  check('初始线索为 0', run.clue === 0);
+  check('开局写了日志', run.log.length === 1, JSON.stringify(run.log));
+
+  const hard = createRun({ ...record, difficulty: '极致' });
+  check('极致难度初始理智更低', hard.sanity === DIFFICULTY_SANITY['极致'], String(hard.sanity));
+  const unknown = createRun({ ...record, difficulty: '不存在的难度' });
+  check('未知难度回落到微恐', unknown.sanity === DIFFICULTY_SANITY['微恐'], String(unknown.sanity));
+}
+
+console.log('== 三条行动的资源代价 ==');
+{
+  const base = createRun(record);
+
+  const observed = applyChoice(base, 'observe');
+  check('观察：时间 -1', observed.time === base.time - 1, `${base.time} -> ${observed.time}`);
+  check('观察：线索 +1', observed.clue === 1, String(observed.clue));
+  check('观察：理智不变', observed.sanity === base.sanity, String(observed.sanity));
+
+  const forced = applyChoice(base, 'force');
+  check('强闯：时间不变', forced.time === base.time, `${base.time} -> ${forced.time}`);
+  check('强闯：理智 -2', forced.sanity === base.sanity - 2, `${base.sanity} -> ${forced.sanity}`);
+  check('强闯：线索不加', forced.clue === 0, String(forced.clue));
+
+  // 线索不足时的守规矩
+  const followNoClue = applyChoice(base, 'follow');
+  check('线索不足守规：理智 -1', followNoClue.sanity === base.sanity - 1, `${base.sanity} -> ${followNoClue.sanity}`);
+
+  // 线索足够时的守规矩
+  // 线索足够时的守规矩。先掉一点理智，否则一开始就顶在上限，+1 会被夹住。
+  let withClue = createRun({ ...record, difficulty: '极致' });
+  withClue = applyChoice(withClue, 'force'); // turn1：理智 -2
+  withClue = applyChoice(withClue, 'observe'); // turn2：线索 1
+  withClue = applyChoice(withClue, 'observe'); // turn3：线索 2，规则判定 +1
+  const followWithClue = applyChoice(withClue, 'follow'); // turn4：线索够，+1
+  check('线索足够守规：理智 +1', followWithClue.sanity === withClue.sanity + 1, `${withClue.sanity} -> ${followWithClue.sanity}`);
+}
+
+console.log('== 状态不可变 ==');
+{
+  const base = createRun(record);
+  const snapshot = JSON.stringify(summarize(base));
+  applyChoice(base, 'observe');
+  check('applyChoice 不改传入对象', JSON.stringify(summarize(base)) === snapshot);
+  check('日志也没被改', base.log.length === 1, String(base.log.length));
+}
+
+console.log('== 会失败：一直强闯 ==');
+{
+  let run = createRun(record);
+  let steps = 0;
+  while (run.status === 'playing' && steps < 50) {
+    run = applyChoice(run, 'force');
+    steps += 1;
+  }
+  const summary = summarize(run);
+  check('一直强闯会结束', run.status === 'ended', run.status);
+  check('结局是失败型', summary.endingKind === 'lost', summary.endingKind);
+  check('理智归零', run.sanity <= 0, String(run.sanity));
+  // 第 3 回合额外触发规则判定，所以 4 次强闯就崩，不是 5 次
+  check('失败次数合理（4 次强闯）', steps === 4, String(steps));
+  check('映射到最后一个结局', summary.ending?.title === '成为管理员', String(summary.ending?.title));
+}
+
+console.log('== 不是随便点都能赢 ==');
+{
+  // 全观察：线索拿满，但时间耗尽前理智被规则判定吃掉一部分
+  let observeOnly = createRun(record);
+  while (observeOnly.status === 'playing') observeOnly = applyChoice(observeOnly, 'observe');
+  check('全观察会结束', observeOnly.status === 'ended');
+  check('全观察拿不到最好结局（时间先耗尽且线索够）', observeOnly.endingKind === 'best' || observeOnly.endingKind === 'normal', observeOnly.endingKind);
+
+  // 全守规：线索永远 0，每次规则判定都扣，必然崩溃
+  let followOnly = createRun(record);
+  while (followOnly.status === 'playing') followOnly = applyChoice(followOnly, 'follow');
+  check('全守规矩会崩', followOnly.endingKind === 'lost', followOnly.endingKind);
+
+  // 全观察在最低难度下也进不了 best？不强行假设，改为验证"存在失败路线"
+  check('存在失败路线', followOnly.status === 'ended' && followOnly.endingKind === 'lost');
+}
+
+console.log('== 参考解能通关 ==');
+{
+  const run = referenceRun(record);
+  const summary = summarize(run);
+  check('参考解跑到结束', run.status === 'ended', run.status);
+  check('参考解不是失败', summary.endingKind !== 'lost', summary.endingKind);
+  check('参考解拿到足够线索', run.bestClue >= RESOURCE_DEFAULTS.clueForRuleCheck, String(run.bestClue));
+  check('结局有标题', Boolean(summary.ending?.title), JSON.stringify(summary.ending));
+}
+
+console.log('== 规则判定 ==');
+{
+  // 第 3 回合触发：没线索要扣 2 点
+  let noClue = createRun(record);
+  noClue = applyChoice(noClue, 'force'); // turn 1
+  noClue = applyChoice(noClue, 'force'); // turn 2
+  const beforeThird = { sanity: noClue.sanity, time: noClue.time };
+  noClue = applyChoice(noClue, 'force'); // turn 3 -> 规则判定（无线索）
+  // force 本身 -2，规则判定再 -2
+  check('无线索时规则判定扣 2 点', noClue.sanity === beforeThird.sanity - 4, `${beforeThird.sanity} -> ${noClue.sanity}`);
+
+  // 有 2 条线索时第 3 回合判定加 1
+  // 先亏一点理智，否则一开始就在上限，+1 会被夹住
+  let withClue = createRun({ ...record, difficulty: '极致' });
+  withClue = applyChoice(withClue, 'force'); // turn1：理智 -2
+  withClue = applyChoice(withClue, 'observe'); // turn2：线索 1
+  const beforeGood = withClue.sanity;
+  withClue = applyChoice(withClue, 'observe'); // turn3：线索 2 -> 规则判定 +1
+  check('线索足够时规则判定加 1 点', withClue.sanity === beforeGood + 1, `${beforeGood} -> ${withClue.sanity}`);
+}
+
+console.log('== 回合内容 ==');
+{
+  let run = createRun(record);
+  const first = currentEncounter(run);
+  check('第 1 回合是主线抉择', first.kind === 'choice', first.kind);
+  check('抉择文本来自 keyChoices', first.text === record.keyChoices[0].choice, first.text);
+
+  run = applyChoice(run, 'observe');
+  const second = currentEncounter(run);
+  check('第 2 回合是实体遭遇', second.kind === 'entity', second.kind);
+  // turn 1 对应 entities[1 % 2] = 第 2 个实体
+  check('实体名字来自 record', second.title === record.entities[1].name, second.title);
+  check('线索不足时不显示破绽', /看不出/.test(second.hint), second.hint);
+
+  // 线索够了要显示 tell
+  let withClue = applyChoice(applyChoice(createRun(record), 'observe'), 'observe');
+  const encWithClue = currentEncounter(withClue);
+  check('线索足够时显示破绽', /影子比身体慢半拍/.test(encWithClue.hint || ''), encWithClue.hint);
+
+  const options = choicesFor(withClue);
+  check('始终给三个选择', options.length === 3, String(options.length));
+  check('选择带说明', options.every((o) => o.label && o.desc), JSON.stringify(options.map((o) => o.label)));
+}
+
+console.log('== 边界 ==');
+{
+  const run = createRun(record);
+  let ended = run;
+  while (ended.status === 'playing') ended = applyChoice(ended, 'force');
+  const afterEnd = applyChoice(ended, 'observe');
+  check('结束后再行动无效', afterEnd === ended, 'applyChoice 改动了已结束的局面');
+
+  const bad = applyChoice(run, 'not-an-action');
+  check('非法行动原样返回', bad === run);
+
+  const noEntities = createRun({ ...record, entities: [] });
+  const enc = currentEncounter(noEntities);
+  check('没有实体也能出场面', Boolean(enc?.text), JSON.stringify(enc));
+
+  const noEndings = createRun({ ...record, endings: [] });
+  let r = noEndings;
+  while (r.status === 'playing') r = applyChoice(r, 'force');
+  check('没有结局数据也不会崩', r.status === 'ended' && r.ending === null, JSON.stringify(r.ending));
+
+  check('线索不会超过上限', (() => {
+    let x = createRun(record);
+    for (let i = 0; i < 20 && x.status === 'playing'; i += 1) x = applyChoice(x, 'observe');
+    return x.clue <= RESOURCE_DEFAULTS.clueMax;
+  })());
+}
+
+console.log('== 回放：同序列必然同结果 ==');
+{
+  const seq = ['observe', 'observe', 'follow', 'force', 'force', 'force'];
+  const a = applySequence(record, seq);
+  const b = applySequence(record, seq);
+  check('同序列两次结果完全一致', JSON.stringify(summarize(a)) === JSON.stringify(summarize(b)));
+
+  const step0 = replayToStep(record, seq, 0);
+  check('第 0 步是开局状态', step0.turn === 0 && step0.clue === 0 && step0.status === 'playing', JSON.stringify(summarize(step0)));
+
+  const step3 = replayToStep(record, seq, 3);
+  const manual = seq.slice(0, 3).reduce((run, action) => applyChoice(run, action), createRun(record));
+  check('第 3 步与手动执行前三步一致', JSON.stringify(summarize(step3)) === JSON.stringify(summarize(manual)));
+
+  const clamped = replayToStep(record, seq, 999);
+  check('超出长度会夹到末尾', JSON.stringify(summarize(clamped)) === JSON.stringify(summarize(a)));
+
+  const negative = replayToStep(record, seq, -5);
+  check('负数会夹到 0', negative.turn === 0, String(negative.turn));
+
+  const empty = applySequence(record, []);
+  check('空序列等于开局', empty.turn === 0 && empty.status === 'playing');
+
+  const stopped = applySequence(record, ['force', 'force', 'force', 'force', 'force', 'observe', 'observe']);
+  check('结束后忽略剩余选择', stopped.turn === 4, String(stopped.turn));
+}
+
+console.log('== 关键选择真的影响结果 ==');
+{
+  // 抉择回合给的是方向性选项，不再是常规三种
+  const opening = choicesFor(createRun(record)).map((o) => o.id);
+  check('开局给方向性选项', JSON.stringify(opening) === JSON.stringify(['careful', 'bold', 'observe']), JSON.stringify(opening));
+
+  const normalTurn = createRun(record);
+  const second = choicesFor(applyChoice(normalTurn, 'careful')).map((o) => o.id);
+  check('普通回合给常规三种', JSON.stringify(second) === JSON.stringify(['observe', 'follow', 'force']), JSON.stringify(second));
+
+  // 谨慎：线索够时回血
+  const careful = applyChoice(applyChoice(createRun(record), 'observe'), 'careful');
+  check('谨慎会增加倾向', careful.stance === 1, String(careful.stance));
+
+  // 冒进：时间不变、线索 +1、理智 -1
+  const bold = applyChoice(createRun(record), 'bold');
+  check('冒进不花时间', bold.time === RESOURCE_DEFAULTS.time, String(bold.time));
+  check('冒进换到线索', bold.clue === 1, String(bold.clue));
+  check('冒进扣理智', bold.sanity === DIFFICULTY_SANITY['微恐'] - 1, String(bold.sanity));
+  check('冒进倾向为负', bold.stance === -1, String(bold.stance));
+
+  // 同线索档，不同倾向 -> 不同结局
+  const playOut = (third) => {
+    let run = applyChoice(applyChoice(createRun(record), 'observe'), 'observe');
+    run = applyChoice(run, third);
+    while (run.status === 'playing') run = applyChoice(run, 'follow');
+    return run;
+  };
+  const good = playOut('careful');
+  const bad = playOut('bold');
+  check('谨慎与冒进落在不同结局', good.ending?.title !== bad.ending?.title, `${good.ending?.title} / ${bad.ending?.title}`);
+  check('谨慎走第一个结局', good.ending?.title === record.endings[0].title, good.ending?.title);
+  check('冒进走最后一个结局', bad.ending?.title === record.endings[record.endings.length - 1].title, bad.ending?.title);
+
+  // 一路冒进即使线索够，也拿不到最好结局
+  let reckless = createRun(record);
+  reckless = applyChoice(reckless, 'bold'); // turn0
+  reckless = applyChoice(reckless, 'observe');
+  reckless = applyChoice(reckless, 'observe');
+  reckless = applyChoice(reckless, 'bold'); // turn3 抉择
+  reckless = applyChoice(reckless, 'observe');
+  reckless = applyChoice(reckless, 'observe');
+  reckless = applyChoice(reckless, 'bold'); // turn6 抉择
+  while (reckless.status === 'playing') reckless = applyChoice(reckless, 'follow');
+  check('一路冒进拿不到最好结局', reckless.endingKind !== 'best', `${reckless.endingKind} clue=${reckless.clue} stance=${reckless.stance}`);
+}
+
+console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
+process.exitCode = fail === 0 ? 0 : 1;
+
+

@@ -1,0 +1,615 @@
+/**
+ * browser-auth.mjs —— 账号、云端副本、配图的真实浏览器验收。
+ *
+ * 覆盖用户报的那几件事：
+ *   1. 注册 / 登录 / 退出，侧栏账号态跟着变
+ *   2. 登录后生成的副本落到服务端（按账号隔离），档案库能看到
+ *   3. 生成过程中会给副本补配图，图片真的上屏
+ *   4. 刷新后仍是登录态，档案还在
+ *
+ * 跑法：node test/browser-auth.mjs
+ * 用假模型 + 假生图上游，不花钱。
+ */
+
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const MOCK_LLM_PORT = 18841;
+const MOCK_IMAGE_PORT = 18842;
+const APP_PORT = 18843;
+const DEBUG_PORT = 9555;
+const DATA_DIR = mkdtempSync(join(tmpdir(), 'dread-bauth-'));
+
+const CHROME_CANDIDATES = [
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+  `${process.env.LOCALAPPDATA}/Google/Chrome/Application/chrome.exe`,
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+];
+const chromePath = CHROME_CANDIDATES.find((p) => p && existsSync(p));
+if (!chromePath) {
+  console.error('找不到 Chrome / Edge，跳过浏览器验收。');
+  process.exit(0);
+}
+
+let pass = 0;
+let fail = 0;
+function check(name, ok, detail = '') {
+  if (ok) {
+    pass += 1;
+    console.log(`  ✓ ${name}`);
+  } else {
+    fail += 1;
+    console.log(`  ✗ ${name}${detail ? ` —— ${detail}` : ''}`);
+  }
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function waitFor(label, fn, timeoutMs = 20000, intervalMs = 200) {
+  const deadline = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < deadline) {
+    try {
+      last = await fn();
+      if (last) return last;
+    } catch (error) {
+      last = error;
+    }
+    await sleep(intervalMs);
+  }
+  throw new Error(`等待超时：${label}（最后值：${String(last).slice(0, 200)}）`);
+}
+
+const children = [];
+const mockLlm = spawn(process.execPath, [join('test', 'mock-upstream.mjs'), String(MOCK_LLM_PORT)], { stdio: 'inherit' });
+children.push(mockLlm);
+const mockImage = spawn(process.execPath, [join('test', 'mock-image.mjs'), String(MOCK_IMAGE_PORT), '300'], { stdio: 'inherit' });
+children.push(mockImage);
+
+await waitFor('假模型就绪', async () => {
+  const res = await fetch(`http://127.0.0.1:${MOCK_LLM_PORT}/v1/models`);
+  return res.status === 404 || res.ok;
+});
+await waitFor('假生图就绪', async () => {
+  const res = await fetch(`http://127.0.0.1:${MOCK_IMAGE_PORT}/images/generations`, { method: 'POST' });
+  return res.status === 401 || res.ok;
+});
+
+const app = spawn(process.execPath, [join('server', 'server.mjs')], {
+  stdio: 'inherit',
+  env: {
+    ...process.env,
+    PORT: String(APP_PORT),
+    HOST: '127.0.0.1',
+    DATA_DIR,
+    LLM_BASE_URL: `http://127.0.0.1:${MOCK_LLM_PORT}/v1`,
+    LLM_KEY: 'mock-llm-key',
+    LLM_MODEL: 'mock-model',
+    RETRIES: '1',
+    IMAGE_BASE_URL: `http://127.0.0.1:${MOCK_IMAGE_PORT}`,
+    IMAGE_KEY: 'mock-image-key',
+    IMAGE_MODEL: 'mock-image',
+    IMAGE_MAX: '4',
+    DAILY_CAP: '500',
+    RATE_PER_IP: '500',
+  },
+});
+children.push(app);
+
+await waitFor('应用就绪', async () => {
+  const res = await fetch(`http://127.0.0.1:${APP_PORT}/api/health`);
+  return res.ok;
+}, 15000);
+
+const profile = mkdtempSync(join(tmpdir(), 'dread-bauth-chrome-'));
+const chromeProc = spawn(
+  chromePath,
+  [
+    '--headless=new',
+    '--disable-gpu',
+    '--no-first-run',
+    '--no-default-browser-check',
+    `--remote-debugging-port=${DEBUG_PORT}`,
+    `--user-data-dir=${profile}`,
+    `http://127.0.0.1:${APP_PORT}/`,
+  ],
+  { stdio: 'ignore' }
+);
+children.push(chromeProc);
+
+const wsUrl = await waitFor('Chrome 调试目标', async () => {
+  const list = await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/list`)).json();
+  const page = list.find((t) => t.type === 'page' && t.url.includes(String(APP_PORT)));
+  return page?.webSocketDebuggerUrl || null;
+}, 25000);
+
+const ws = new WebSocket(wsUrl);
+await new Promise((resolve, reject) => {
+  ws.addEventListener('open', resolve, { once: true });
+  ws.addEventListener('error', reject, { once: true });
+});
+
+let seq = 0;
+const pending = new Map();
+const pageErrors = [];
+ws.addEventListener('message', (event) => {
+  const msg = JSON.parse(event.data);
+  if (msg.id && pending.has(msg.id)) {
+    const { resolve, reject } = pending.get(msg.id);
+    pending.delete(msg.id);
+    if (msg.error) reject(new Error(JSON.stringify(msg.error)));
+    else resolve(msg.result);
+    return;
+  }
+  if (msg.method === 'Runtime.exceptionThrown') {
+    pageErrors.push(msg.params?.exceptionDetails?.exception?.description || 'exception');
+  }
+  if (msg.method === 'Runtime.consoleAPICalled' && msg.params?.type === 'error') {
+    pageErrors.push(msg.params.args?.map((a) => a.value ?? a.description).join(' ') || 'console.error');
+  }
+});
+const send = (method, params = {}) =>
+  new Promise((resolve, reject) => {
+    const id = ++seq;
+    pending.set(id, { resolve, reject });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+const evaluate = async (expression) => {
+  const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+  if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+  return r.result?.value;
+};
+
+await send('Runtime.enable');
+await send('Page.enable');
+
+/* ─────────────────────────────────────── 未登录态 ──────────────────── */
+
+console.log('== 初始：未登录 ==');
+{
+  await waitFor('页面就绪', () => evaluate(`!!document.querySelector("#generate-button")`));
+  const profileName = await evaluate(`document.querySelector("#profile-name")?.textContent`);
+  check('侧栏显示未登录', profileName === '未登录', profileName);
+
+  const navLabel = await evaluate(`document.querySelector("#nav-account-label")?.textContent`);
+  check('导航显示登录 / 注册', navLabel === '登录 / 注册', navLabel);
+
+  // 右上角原来是写死的"管理者"，还跳到系统设置，跟账号毫无关系
+  const topLabel = await evaluate(`document.querySelector("#top-account-label")?.textContent`);
+  check('右上角不再写死「管理者」', topLabel === '登录 / 注册', topLabel);
+  const topNav = await evaluate(`document.querySelector(".top-action")?.dataset.nav`);
+  check('右上角点击进入我的账号（不是系统设置）', topNav === 'account', topNav);
+
+  const imagesEnabled = await evaluate(`document.querySelector("#art-block")?.dataset.arts`);
+  check('配图区在首屏就已启用（不等生成才纠正）', imagesEnabled === 'on', imagesEnabled);
+}
+
+/* ─────────────────────────────────────── 游客也能配图 ──────────────── */
+
+console.log('== 未登录也能生成配图（游客身份）==');
+{
+  const arts = await evaluate(`document.querySelector("#art-block")?.dataset.arts`);
+  check('未登录时配图区也是启用状态', arts === 'on', arts);
+
+  await evaluate(`document.querySelector("#generate-button").click()`);
+  await waitFor(
+    '游客生成完成',
+    () => evaluate(`document.querySelector("#generate-status")?.dataset.state === "success"`),
+    40000
+  );
+  check('游客生成成功', true);
+
+  const guestArt = await waitFor(
+    '游客拿到配图',
+    () => evaluate(`(() => {
+      const img = document.querySelector('[data-art-target="scene"] img');
+      return Boolean(img && !img.hidden && img.naturalWidth > 0);
+    })()`),
+    40000
+  );
+  check('游客也能拿到场景配图', guestArt === true);
+
+  const guestCase = await evaluate(`(() => {
+    const img = document.querySelector('[data-art-target="scene"] img');
+    return img ? img.getAttribute("src") : "";
+  })()`);
+  check('配图走 /media/ 受控路径', String(guestCase).startsWith('/media/'), guestCase);
+
+  // 封面要跟着换成生成图：否则用户看到的封面永远是预设素材，
+  // 直观感受就是"右侧没变成生成的内容"
+  const cover = await waitFor(
+    '封面换成生成图',
+    () => evaluate(`(() => {
+      const img = document.querySelector("#case-image");
+      if (!img) return null;
+      return img.getAttribute("src")?.includes("/media/") && img.naturalWidth > 0
+        ? { src: img.getAttribute("src"), generated: img.dataset.generated === "true" }
+        : null;
+    })()`),
+    30000
+  );
+  check('封面换成生成的场景图', Boolean(cover?.src?.includes('/media/')), JSON.stringify(cover));
+  check('封面标记为 AI 生成', cover?.generated === true, JSON.stringify(cover));
+
+  const badge = await evaluate(`document.querySelector(".cover-generated-tag")?.textContent`);
+  check('封面上有 AI 场景图标记', badge === 'AI 场景图', String(badge));
+}
+
+/* ─────────────────────────────────────── 注册 ──────────────────────── */
+
+console.log('== 注册 ==');
+{
+  await evaluate(`document.querySelector('[data-nav="account"]').click()`);
+  await waitFor('账号页渲染', () => evaluate(`!!document.querySelector("#auth-form")`));
+
+  await evaluate(`document.querySelector('[data-auth-tab="register"]').click()`);
+  const emailVisible = await evaluate(`document.querySelector("#auth-email-block")?.hidden === false`);
+  check('切到注册后出现邮箱输入', emailVisible === true);
+
+  await evaluate(`(() => {
+    document.querySelector("#auth-username").value = "browseruser";
+    document.querySelector("#auth-password").value = "browser-pass-1";
+    document.querySelector("#auth-email").value = "browser@example.com";
+    document.querySelector("#auth-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    return true;
+  })()`);
+
+  await waitFor('注册完成并回到工作台', () => evaluate(`document.body.dataset.currentView === "workbench"`), 15000);
+
+  const name = await evaluate(`document.querySelector("#profile-name")?.textContent`);
+  check('侧栏显示用户名', name === 'browseruser', name);
+
+  const topAfter = await evaluate(`document.querySelector("#top-account-label")?.textContent`);
+  check('右上角也显示用户名', topAfter === 'browseruser', topAfter);
+
+  const note = await evaluate(`document.querySelector("#profile-note")?.textContent`);
+  check('侧栏显示云端档案', String(note).includes('云端'), note);
+}
+
+/* ─────────────────────────────────────── 生成 + 配图 ──────────────── */
+
+console.log('== 生成并自动保存 + 配图 ==');
+{
+  const arts = await evaluate(`document.querySelector("#art-block")?.dataset.arts`);
+  check('登录后配图区启用', arts === 'on', arts);
+
+  await evaluate(`document.querySelector("#generate-button").click()`);
+  await waitFor(
+    '生成完成',
+    () => evaluate(`document.querySelector("#generate-status")?.dataset.state === "success"`),
+    40000
+  );
+  const title = await evaluate(`document.querySelector("#case-title")?.textContent`);
+  check('预览已换成模型结果', title === '十三分钟的回廊', title);
+
+  // 配图是异步的：等场景图真正上屏
+  const sceneReady = await waitFor(
+    '场景图上屏',
+    () => evaluate(`(() => {
+      const img = document.querySelector('[data-art-target="scene"] img');
+      return Boolean(img && !img.hidden && img.src.includes('/media/'));
+    })()`),
+    30000
+  );
+  check('场景配图上屏', sceneReady === true);
+
+  const sceneSrc = await evaluate(`document.querySelector('[data-art-target="scene"] img')?.getAttribute("src")`);
+  check('图片走受控的 /media/ 路径', String(sceneSrc).startsWith('/media/'), sceneSrc);
+
+  const naturalWidth = await evaluate(`document.querySelector('[data-art-target="scene"] img')?.naturalWidth`);
+  check('图片真的能解码（不是破图）', Number(naturalWidth) > 0, String(naturalWidth));
+
+  // 实体图也应该有（mock 记录里有 1 个实体）
+  const entityReady = await waitFor(
+    '实体图上屏',
+    () => evaluate(`(() => {
+      const img = document.querySelector('[data-art-target="entity-0"] img');
+      return Boolean(img && !img.hidden);
+    })()`),
+    30000
+  );
+  check('怪物配图上屏', entityReady === true);
+
+  // 进度文案要等全部画完才有"完成 N 张"，别在最后一张还在跑时断言
+  const progress = await waitFor(
+    '配图全部结束',
+    () => evaluate(`(() => {
+      const el = document.querySelector("#art-progress");
+      const text = el ? el.textContent : "";
+      return /完成/.test(text) ? text : "";
+    })()`),
+    40000
+  );
+  check('显示配图进度结果', /完成/.test(String(progress)), progress);
+}
+
+/* ─────────────────────────────────────── 档案库 ────────────────────── */
+
+console.log('== 档案库出现云端副本 ==');
+{
+  await evaluate(`document.querySelector('[data-nav="cases"]').click()`);
+  await waitFor('档案库渲染', () => evaluate(`document.querySelectorAll(".library-card").length > 0`), 10000);
+
+  const cloudCard = await evaluate(`(() => {
+    const card = Array.from(document.querySelectorAll(".library-card")).find((c) => c.dataset.kind === "cloud");
+    if (!card) return null;
+    return { title: card.querySelector("h2")?.textContent, key: card.dataset.caseKey };
+  })()`);
+  check('存在云端副本卡片', Boolean(cloudCard), JSON.stringify(cloudCard));
+  check('云端卡片带 caseKey', Boolean(cloudCard?.key), String(cloudCard?.key));
+
+  const notice = await evaluate(`document.querySelector(".library-notice")?.textContent || ""`);
+  check('档案库说明按账号隔离', String(notice).includes('账号'), notice.slice(0, 50));
+
+  // 卡片封面要用生成出来的场景图，不能千篇一律用预设素材
+  const cardImage = await evaluate(`(() => {
+    const card = Array.from(document.querySelectorAll(".library-card")).find((c) => c.dataset.kind === "cloud");
+    const img = card?.querySelector(".library-image img");
+    return img ? img.getAttribute("src") : "";
+  })()`);
+  check('云端卡片用生成的场景图', String(cardImage).includes("/media/"), cardImage);
+}
+
+/* ─────────────────────────────────────── 打开云端副本 ─────────────── */
+
+console.log('== 打开云端副本，配图回挂 ==');
+{
+  await evaluate(`(() => {
+    const card = Array.from(document.querySelectorAll(".library-card")).find((c) => c.dataset.kind === "cloud");
+    card.querySelector("[data-open]").click();
+    return true;
+  })()`);
+  await waitFor('回到工作台', () => evaluate(`document.body.dataset.currentView === "workbench"`), 10000);
+
+  const title = await evaluate(`document.querySelector("#case-title")?.textContent`);
+  check('打开的是同一份副本', title === '十三分钟的回廊', title);
+
+  const artBack = await waitFor(
+    '已画好的图回挂',
+    () => evaluate(`(() => {
+      const img = document.querySelector('[data-art-target="scene"] img');
+      return Boolean(img && !img.hidden && img.src.includes('/media/'));
+    })()`),
+    15000
+  );
+  check('打开时沿用已有配图（不重复生成）', artBack === true);
+}
+
+/* ─────────────────────────────────────── 刷新后仍是登录态 ─────────── */
+
+console.log('== 刷新后保持登录 ==');
+{
+  await send('Page.navigate', { url: `http://127.0.0.1:${APP_PORT}/` });
+  await sleep(1500);
+  await waitFor('页面重新就绪', () => evaluate(`!!document.querySelector("#generate-button")`));
+  await sleep(600);
+
+  const name = await evaluate(`document.querySelector("#profile-name")?.textContent`);
+  check('刷新后仍是登录用户', name === 'browseruser', name);
+
+  await evaluate(`document.querySelector('[data-nav="cases"]').click()`);
+  await waitFor('档案库重新渲染', () => evaluate(`document.querySelectorAll(".library-card").length > 0`), 10000);
+  const hasCloud = await evaluate(`Boolean(Array.from(document.querySelectorAll(".library-card")).find((c) => c.dataset.kind === "cloud"))`);
+  check('刷新后云端副本仍在', hasCloud === true);
+}
+
+/* ─────────────────────────────────────── 编辑副本 ─────────────────── */
+
+console.log('== 编辑已生成副本 ==');
+{
+  // 先打开云端副本回到工作台（上一步停在档案库）
+  await evaluate(`(() => {
+    const card = Array.from(document.querySelectorAll(".library-card")).find((c) => c.dataset.kind === "cloud");
+    card?.querySelector("[data-open]")?.click();
+    return Boolean(card);
+  })()`);
+  await waitFor('回到工作台', () => evaluate(`document.body.dataset.currentView === "workbench"`), 10000);
+  await sleep(600);
+
+  await evaluate(`document.querySelector('[data-action="edit"]').click()`);
+  const opened = await waitFor('编辑抽屉出现', () => evaluate(`!!document.querySelector("#edit-sheet")`), 10000);
+  check('编辑抽屉打开', opened === true);
+
+  await evaluate(`(() => {
+    document.querySelector("#edit-title").value = "改过标题的云端副本";
+    document.querySelector("#edit-intro").value = "这是改完之后的简介，应该被写进数据库里。你在钟楼废墟里醒来，手里攥着一张写着自己名字的值班表，墙上的日历永远停在同一天。";
+    document.querySelector('[data-action="save-edit"]').click();
+    return true;
+  })()`);
+
+  let saved = '';
+  try {
+    saved = await waitFor(
+      '保存完成',
+      () => evaluate(`document.querySelector("#case-title")?.textContent === "改过标题的云端副本" ? "ok" : ""`),
+      15000
+    );
+  } catch (err) {
+    const diag = await evaluate(`(() => ({
+      error: document.querySelector("#edit-error")?.textContent || null,
+      open: Boolean(document.querySelector("#edit-sheet")),
+      title: document.querySelector("#case-title")?.textContent,
+    }))()`);
+    console.log(`   诊断：${JSON.stringify(diag)}`);
+    throw err;
+  }
+  check('标题已更新到页面', saved === 'ok');
+  check('编辑抽屉已关闭', (await evaluate(`!document.querySelector("#edit-sheet")`)) === true);
+
+  // 校验拦坏内容：规则只留一条应被拒
+  await evaluate(`document.querySelector('[data-action="edit"]').click()`);
+  await waitFor('抽屉再次打开', () => evaluate(`!!document.querySelector("#edit-sheet")`), 10000);
+  await evaluate(`(() => {
+    document.querySelector("#edit-rules").value = "只有一条规则";
+    document.querySelector('[data-action="save-edit"]').click();
+    return true;
+  })()`);
+  const rejected = await waitFor(
+    '错误提示出现',
+    () => evaluate(`(() => {
+      const box = document.querySelector("#edit-error");
+      return box && !box.hidden && box.textContent ? box.textContent : "";
+    })()`),
+    15000
+  );
+  check('不合格内容被拦下并给提示', /规则|太少/.test(rejected), rejected);
+  await evaluate(`document.querySelector('[data-action="cancel-edit"]').click()`);
+}
+
+/* ─────────────────────────────────────── 单张重画 ─────────────────── */
+
+console.log('== 单张重画 ==');
+{
+  // 上一步可能已经回到工作台；保险起见再确认一次
+  if ((await evaluate(`document.body.dataset.currentView`)) !== 'workbench') {
+    await evaluate(`(() => {
+      const card = Array.from(document.querySelectorAll(".library-card")).find((c) => c.dataset.kind === "cloud");
+      card?.querySelector("[data-open]")?.click();
+      return Boolean(card);
+    })()`);
+    await waitFor('回到工作台', () => evaluate(`document.body.dataset.currentView === "workbench"`), 10000);
+  }
+  await sleep(600);
+
+  const hasRedo = await evaluate(`document.querySelectorAll("[data-redo]").length > 0`);
+  check('每个配图槽位都有重画按钮', hasRedo === true);
+
+  // 只点一张：请求数必须只有一次，不能把 4 张全重画
+  await evaluate(`document.querySelector('[data-redo="entity-0"]').click()`);
+  const progress = await waitFor(
+    '单张重画完成',
+    () => evaluate(`(() => {
+      const el = document.querySelector("#art-progress");
+      return el && /重画/.test(el.textContent) ? el.textContent : "";
+    })()`),
+    30000
+  );
+  check('进度只报告一张重画', /已重画 1 张/.test(progress), progress);
+}
+
+/* ─────────────────────────────────────── 分享链接 ─────────────────── */
+
+console.log('== 分享链接 ==');
+{
+  await evaluate(`document.querySelector('[data-action="share"]').click()`);
+  const bar = await waitFor(
+    '分享链接出现',
+    () => evaluate(`(() => {
+      const box = document.querySelector("#share-bar");
+      const input = document.querySelector("#share-link");
+      if (!box || box.hidden || !input || !input.value) return null;
+      return { url: input.value };
+    })()`),
+    20000
+  );
+  check('分享链接条出现', Boolean(bar?.url), JSON.stringify(bar));
+  check('链接是 /s/ 短链', String(bar.url).includes('/s/'), bar.url);
+
+  // 用同一个 token 的公开接口取一次，确认陌生人能读
+  const token = String(bar.url).split('/s/')[1];
+  const shared = await fetch(`http://127.0.0.1:${APP_PORT}/api/shared/${token}`);
+  const json = await shared.json();
+  check('公开接口能读到这份副本', shared.status === 200 && json.record?.title === '改过标题的云端副本', `${shared.status} ${json?.record?.title}`);
+
+  // 打开只读页：侧栏应被收起，且没有编辑/收藏入口
+  await send('Page.navigate', { url: `http://127.0.0.1:${APP_PORT}/?share=${token}` });
+  await sleep(1500);
+  await waitFor('分享页渲染', () => evaluate(`!!document.querySelector("#case-preview")`), 15000);
+
+  const shareMode = await evaluate(`(() => {
+    const sidebar = document.querySelector(".sidebar");
+    return {
+      mode: document.body.dataset.shareMode === "true",
+      sidebarHidden: sidebar ? getComputedStyle(sidebar).display === "none" : null,
+      hasSave: Boolean(document.querySelector('[data-action="save"]')),
+      hasShare: Boolean(document.querySelector('[data-action="share"]')),
+      hasRedo: Boolean(document.querySelector('[data-redo]')),
+      title: document.querySelector("#case-title")?.textContent,
+      cta: Boolean(document.querySelector('.preview-actions a[href="/"]')),
+    };
+  })()`);
+  check('进入只读分享模式', shareMode.mode === true, JSON.stringify(shareMode));
+  check('侧栏被收起', shareMode.sidebarHidden === true, JSON.stringify(shareMode));
+  check('没有收藏按钮', shareMode.hasSave === false);
+  check('没有再次分享按钮', shareMode.hasShare === false);
+  check('没有重画按钮', shareMode.hasRedo === false);
+  check('显示了副本标题', shareMode.title === '改过标题的云端副本', String(shareMode.title));
+  check('有「生成我的副本」入口', shareMode.cta === true);
+
+  // 回到工作台，后面还要继续测删除
+  await send('Page.navigate', { url: `http://127.0.0.1:${APP_PORT}/` });
+  await sleep(1500);
+  await waitFor('回到工作台', () => evaluate(`!!document.querySelector("#generate-button")`), 15000);
+}
+
+/* ─────────────────────────────────────── 删除云端副本 ─────────────── */
+
+console.log('== 删除云端副本 ==');
+{
+  await evaluate(`document.querySelector('[data-nav="cases"]').click()`);
+  await waitFor('档案库渲染', () => evaluate(`document.querySelectorAll(".library-card").length > 0`), 10000);
+
+  const hasDelete = await evaluate(`Boolean(document.querySelector("[data-delete-case]"))`);
+  check('云端卡片有删除按钮', hasDelete === true);
+
+  // 确认框在无头里会挂住，先替换成"总是确认"
+  await evaluate(`window.confirm = () => true`);
+  await evaluate(`document.querySelector("[data-delete-case]").click()`);
+
+  const gone = await waitFor(
+    '云端卡片消失',
+    () => evaluate(`!document.querySelector('[data-delete-case]')`),
+    15000
+  );
+  check('删除后面档案库里就没有了', gone === true);
+
+  const cloudGone = await evaluate(`!Array.from(document.querySelectorAll(".library-card")).some((c) => c.dataset.kind === "cloud")`);
+  check('云端副本数归零', cloudGone === true);
+}
+
+/* ─────────────────────────────────────── 登出 ─────────────────────── */
+
+console.log('== 登出 ==');
+{
+  await evaluate(`document.querySelector('[data-nav="account"]').click()`);
+  await waitFor('账号页', () => evaluate(`!!document.querySelector('[data-action="logout"]')`), 10000);
+  await evaluate(`document.querySelector('[data-action="logout"]').click()`);
+  await sleep(800);
+
+  const name = await evaluate(`document.querySelector("#profile-name")?.textContent`);
+  check('登出后侧栏回到未登录', name === '未登录', name);
+}
+
+console.log('== 页面无 JS 异常 ==');
+{
+  check('没有未捕获异常或 console.error', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
+}
+
+console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
+
+/* ─────────────────────────────────────── 收尾 ─────────────────────── */
+
+try {
+  ws.close();
+} catch {
+  /* ignore */
+}
+for (const child of children) {
+  try {
+    child.kill();
+  } catch {
+    /* ignore */
+  }
+}
+await sleep(400);
+try {
+  rmSync(profile, { recursive: true, force: true });
+  rmSync(DATA_DIR, { recursive: true, force: true });
+} catch {
+  /* ignore */
+}
+process.exitCode = fail === 0 ? 0 : 1;
+

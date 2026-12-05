@@ -1,0 +1,317 @@
+/**
+ * play-engine.mjs —— 「试玩」的状态机（纯逻辑，不碰 DOM）。
+ *
+ * 为什么单独成文件：解谜规则要能被 Node 直接 import 做单测。
+ * 前端用动态 import('/play-engine.mjs') 懒加载，不进首屏包。
+ *
+ * ── 玩法 ──────────────────────────────────────────────────────────────
+ * 三条资源，互相拉扯，必须做取舍：
+ *   理智 SANITY  归零即失败
+ *   时间 TIME    每回合消耗；归零时结算（不是失败，看你带着多少线索出来）
+ *   线索 CLUE    决定结局质量，只有「观察」能拿
+ *
+ * 每回合三个行动：
+ *   观察 OBSERVE   时间 -1，线索 +1        ← 拿线索的唯一方式
+ *   守规 FOLLOW    时间 -1，线索≥2 时理智 +1，否则 -1
+ *   强闯 FORCE     时间 -0，理智 -2        ← 省时间，但拿命换
+ *
+ * 每 3 回合一次「规则判定」：线索≥2 站得住（理智 +1），否则 -2。
+ *
+ * 核心张力：想拿好结局要多观察，但观察吃时间；强闯省时间却烧理智。
+ * 因此不存在"全选一个选项"的必胜路线 —— 这是它算谜题而不是点击流程的原因。
+ *
+ * 全部确定性，没有随机数：同样的选择序列必然得到同样的结局，便于测试与复盘。
+ */
+
+import { RESOURCE_DEFAULTS, DIFFICULTY_SANITY } from './play-config.mjs';
+
+export const ACTIONS = {
+  observe: {
+    id: 'observe',
+    label: '观察',
+    desc: '停下来读现场细节：时间 -1，线索 +1',
+    time: -1,
+    clue: 1,
+  },
+  follow: {
+    id: 'follow',
+    label: '守规矩',
+    desc: '按已知规则行事：时间 -1；线索够则理智 +1，不够则 -1',
+    time: -1,
+  },
+  force: {
+    id: 'force',
+    label: '强闯',
+    desc: '不等想明白就冲过去：时间不变，理智 -2',
+    time: 0,
+    sanity: -2,
+  },
+  /* 下面两个只在"抉择回合"出现：它们是这一局的方向性选择，
+     会一直影响最后落到哪个结局。 */
+  careful: {
+    id: 'careful',
+    label: '谨慎行事',
+    desc: '按已知线索走稳妥路线：时间 -1；线索够则理智 +1，不够则 -1；偏向好结局',
+    time: -1,
+    stance: 1,
+  },
+  bold: {
+    id: 'bold',
+    label: '铤而走险',
+    desc: '不等确认就押上：时间不变，理智 -1，线索 +1；偏向失败结局',
+    time: 0,
+    sanity: -1,
+    clue: 1,
+    stance: -1,
+  },
+};
+
+/** 抉择回合才给的两个方向性选项 */
+export const STANCE_ACTIONS = ['careful', 'bold'];
+
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+
+/** 开一局。record 只需要 endings / entities / keyChoices / difficulty 这几项。 */
+export function createRun(record, options = {}) {
+  const difficulty = String(record?.difficulty || '微恐');
+  const startSanity = DIFFICULTY_SANITY[difficulty] || DIFFICULTY_SANITY['微恐'];
+
+  const run = {
+    record,
+    turn: 0,
+    sanity: startSanity,
+    sanityMax: startSanity,
+    time: options.time || RESOURCE_DEFAULTS.time,
+    clue: 0,
+    clueMax: RESOURCE_DEFAULTS.clueMax,
+    bestClue: 0,
+    log: [],
+    status: 'playing',
+    ending: null,
+    endingKind: null,
+    choicesMade: [],
+  };
+  run.log.push({ kind: 'start', text: `你踏进「${record?.title || '副本'}」。理智 ${startSanity}，时间 ${run.time}。` });
+  return run;
+}
+
+/** 当前回合要面对什么：优先主线选择，其次实体遭遇，都没有就走通用场面 */
+export function currentEncounter(run) {
+  if (run.status !== 'playing') return null;
+  const turn = run.turn;
+  const choices = Array.isArray(run.record?.keyChoices) ? run.record.keyChoices : [];
+  const entities = Array.isArray(run.record?.entities) ? run.record.entities : [];
+
+  // 开局就是一次主线抉择，之后每 3 回合再来一次（keyChoices 通常 2-3 条）
+  const choiceTurn = turn === 0 || turn === 3 || turn === 6;
+  if (choiceTurn && choices.length) {
+    const item = choices[(turn === 0 ? 0 : turn === 3 ? 1 : 2) % choices.length];
+    return {
+      kind: 'choice',
+      title: '抉择',
+      text: item.choice,
+      hint: item.consequence ? `可能的后果：${item.consequence}` : '',
+    };
+  }
+
+  if (entities.length) {
+    const entity = entities[turn % entities.length];
+    return {
+      kind: 'entity',
+      title: entity.name || '未知实体',
+      text: [entity.form, entity.behavior ? `它${entity.behavior}` : ''].filter(Boolean).join('。'),
+      hint: run.clue >= RESOURCE_DEFAULTS.clueForRuleCheck && entity.tell ? `你注意到的破绽：${entity.tell}` : '你还看不出它的破绽。',
+    };
+  }
+
+  return { kind: 'plain', title: '走廊', text: '走廊尽头又是一段楼梯，你分不清来过几次。', hint: '' };
+}
+
+/** 本回合可用的行动：抉择回合给方向性选项，其余给常规三种 */
+export function choicesFor(run) {
+  const enc = currentEncounter(run);
+  const onChoiceTurn = enc && enc.kind === 'choice';
+  const ids = onChoiceTurn ? [...STANCE_ACTIONS, 'observe'] : ['observe', 'follow', 'force'];
+
+  return ids.map((id) => {
+    const action = ACTIONS[id];
+    let note = '';
+    if (id === 'follow' || id === 'careful') {
+      note =
+        run.clue >= RESOURCE_DEFAULTS.clueForRuleCheck
+          ? '线索够，心里有底：理智 +1'
+          : '线索不够，只能凭感觉：理智 -1';
+    }
+    return { id, label: action.label, desc: action.desc, note };
+  });
+}
+
+/**
+ * 执行一个行动，返回新的 run（不改传入对象）。
+ * 非法行动直接返回原 run，调用方据此忽略。
+ */
+export function applyChoice(run, actionId) {
+  if (run.status !== 'playing') return run;
+  const action = ACTIONS[actionId];
+  if (!action) return run;
+
+  const next = {
+    ...run,
+    turn: run.turn + 1,
+    log: [...run.log],
+    choicesMade: [...run.choicesMade, actionId],
+  };
+
+  next.time = clamp(next.time + (action.time || 0), 0, 99);
+  if (action.clue) next.clue = clamp(next.clue + action.clue, 0, next.clueMax);
+  next.bestClue = Math.max(next.bestClue, next.clue);
+
+  if (actionId === 'observe') {
+    next.log.push({ kind: 'good', text: `你停下来观察，记下一处细节。（线索 ${next.clue}，时间 ${next.time}）` });
+  } else if (actionId === 'follow') {
+    if (run.clue >= RESOURCE_DEFAULTS.clueForRuleCheck) {
+      next.sanity = clamp(next.sanity + 1, 0, next.sanityMax);
+      next.log.push({ kind: 'good', text: `你按规则行事，确认了自己的判断。（理智 ${next.sanity}）` });
+    } else {
+      next.sanity = clamp(next.sanity - 1, 0, next.sanityMax);
+      next.log.push({ kind: 'bad', text: `规则你记不全，只能照着猜。（理智 ${next.sanity}）` });
+    }
+  } else if (actionId === 'force') {
+    next.sanity = clamp(next.sanity - 2, 0, next.sanityMax);
+    next.log.push({ kind: 'bad', text: `你不等想明白就冲了过去，心跳得厉害。（理智 ${next.sanity}）` });
+  } else if (actionId === 'careful') {
+    // 方向性选择：这一次的取舍会一路影响最后落到哪个结局
+    next.stance = (next.stance || 0) + 1;
+    if (run.clue >= RESOURCE_DEFAULTS.clueForRuleCheck) {
+      next.sanity = clamp(next.sanity + 1, 0, next.sanityMax);
+      next.log.push({ kind: 'good', text: `你选了稳妥的那条路，线索对得上。（理智 ${next.sanity}，倾向 ${next.stance > 0 ? '谨慎' : '中立'}）` });
+    } else {
+      next.sanity = clamp(next.sanity - 1, 0, next.sanityMax);
+      next.log.push({ kind: 'bad', text: `你想稳妥，可手里没有能确认的线索。（理智 ${next.sanity}）` });
+    }
+  } else if (actionId === 'bold') {
+    next.stance = (next.stance || 0) - 1;
+    // 时间不减，但理智要自己扣：通用分支只处理 time/clue，sanity 一律在分支里算
+    next.sanity = clamp(next.sanity - 1, 0, next.sanityMax);
+    next.log.push({ kind: 'bad', text: `你押了一把，换回一点线索。（理智 ${next.sanity}，线索 ${next.clue}）` });
+  }
+
+  // 每 3 回合一次规则判定
+  if (next.turn % 3 === 0 && next.sanity > 0) {
+    if (next.clue >= RESOURCE_DEFAULTS.clueForRuleCheck) {
+      next.sanity = clamp(next.sanity + 1, 0, next.sanityMax);
+      next.log.push({ kind: 'rule-good', text: `规则判定：你手里的线索对得上，这一轮站住了。（理智 +1 → ${next.sanity}）` });
+    } else {
+      next.sanity = clamp(next.sanity - 2, 0, next.sanityMax);
+      next.log.push({ kind: 'rule-bad', text: `规则判定：你什么都没看清，规则反噬。（理智 -2 → ${next.sanity}）` });
+    }
+  }
+
+  if (next.sanity <= 0) {
+    return finish(next, 'lost');
+  }
+  if (next.time <= 0) {
+    return finish(next, 'out-of-time');
+  }
+  return next;
+}
+
+/** 结算：把结局对到 record.endings 上 */
+function finish(run, reason) {
+  const endings = Array.isArray(run.record?.endings) ? run.record.endings : [];
+  const stance = run.stance || 0;
+
+  let kind;
+  if (reason === 'lost') kind = 'lost';
+  else if (run.clue >= RESOURCE_DEFAULTS.clueForBest) kind = 'best';
+  else if (run.clue >= RESOURCE_DEFAULTS.clueForRuleCheck) kind = 'normal';
+  else kind = 'bad';
+
+  // 一路冒进（stance <= -2）拿不到最好结局：线索再多也是撞大运
+  if (kind === 'best' && stance <= -2) kind = 'normal';
+
+  // 结局落点：最好结局固定走第一个；"勉强离开"这一档才由抉择方向决定，
+  // 谨慎走第一个、冒进走最后一个 —— 这是"选择真的影响结果"的落点
+  let index;
+  if (kind === 'best') index = 0;
+  else if (kind === 'normal') index = stance >= 0 ? 0 : Math.max(0, endings.length - 1);
+  else index = Math.max(0, endings.length - 1);
+
+  const ending = endings[index] || null;
+
+  const label = {
+    lost: '理智归零',
+    best: '带着足够线索离开',
+    normal: stance >= 0 ? '勉强离开' : '侥幸离开（冒进）',
+    bad: '空手而归',
+  }[kind];
+
+  return {
+    ...run,
+    status: 'ended',
+    endingKind: kind,
+    ending,
+    log: [
+      ...run.log,
+      {
+        kind: 'end',
+        text: `结算：${label}（线索 ${run.clue}，剩余时间 ${run.time}，理智 ${run.sanity}，倾向 ${
+          stance > 0 ? `谨慎 +${stance}` : stance < 0 ? `冒进 ${stance}` : '中立'
+        }）`,
+      },
+    ],
+  };
+}
+
+/** 给 UI 用的状态摘要 */
+export function summarize(run) {
+  return {
+    turn: run.turn,
+    sanity: run.sanity,
+    sanityMax: run.sanityMax,
+    time: run.time,
+    clue: run.clue,
+    clueMax: run.clueMax,
+    status: run.status,
+    endingKind: run.endingKind,
+    ending: run.ending,
+  };
+}
+
+/**
+ * 按选择序列重演一局。
+ *
+ * 回放功能就靠它：引擎是确定性的，同样的序列必然得到同样的结局，
+ * 所以记录里只存 choices 就够了，不需要存每一回合的快照。
+ */
+export function applySequence(record, choices = []) {
+  let run = createRun(record);
+  for (const action of choices) {
+    if (run.status !== 'playing') break;
+    run = applyChoice(run, action);
+  }
+  return run;
+}
+
+/** 重演到第 step 步（不含 step 本身），用于逐步回放 */
+export function replayToStep(record, choices = [], step = 0) {
+  const safeStep = Math.max(0, Math.min(choices.length, step));
+  return applySequence(record, choices.slice(0, safeStep));
+}
+
+/**
+ * 一个"稳妥打法"的参考解，用来在测试里验证游戏可通关、
+ * 也用来确认它不是随便点都能赢。
+ */
+export function referenceRun(record) {
+  let run = createRun(record);
+  // 观察两次拿够线索，之后守规矩维持理智，时间耗尽结算
+  const plan = ['observe', 'observe', 'follow', 'follow', 'observe', 'follow', 'follow', 'observe', 'follow', 'follow'];
+  for (const action of plan) {
+    if (run.status !== 'playing') break;
+    run = applyChoice(run, action);
+  }
+  return run;
+}
+
+

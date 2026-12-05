@@ -1,0 +1,142 @@
+/**
+ * prompt.mjs —— 把表单参数组装成提示词。
+ *
+ * 设计要点：
+ *   1. 维度的四组字段（scene/law/clue/escape）必须真正出现在提示词里，
+ *      并要求模型把它们写进对应字段，否则"维度"就只是个标签。
+ *   2. 难度的硬约束（允许什么、禁止什么）单独列出，尤其「新手·微恐」明确禁止
+ *      血腥、死亡倒计时、无解释惩罚——这是产品原则，不能靠模型自觉。
+ *   3. 所有规则都必须可观察、可推理、可验证，这条要写进系统提示。
+ *   4. 输出是固定结构的 JSON，字段名写死，方便校验。
+ */
+
+import { FEAR_ENGINES } from './catalog.mjs';
+
+/** 生成结果的结构版本，前端与校验器共用 */
+export const SCHEMA_VERSION = 1;
+
+export const SYSTEM_PROMPT = `你是一名中文恐怖游戏与「无限流／规则怪谈」的资深副本设计师。
+你要根据给定参数写出一份可以直接开团的副本档案，输出为严格的 JSON。
+
+【最重要的一条：前后必须自洽】
+地点、维度、任务目标、恐怖来源、运行机制、入场规则、隐藏真相、关键选择、收益、代价、结局
+这十项是同一个设定在不同侧面的投影，任何一项都不能和另一项矛盾。
+自检方法：读一遍隐藏真相，问自己"它是否解释了运行机制？"；
+再读一遍结局，问自己"它们是否都由已给出的规则和代价推出？"。
+如果对不上，就改到能对上为止。
+
+【规则必须可推理】
+入场规则不能是纯粹的气氛描写或故弄玄虚。
+每条规则都要满足：有明确的触发条件、有可观察的后果、玩家能通过现场线索验真伪。
+禁止写"不要回头，否则会死"这种没有可观察依据的规则。
+好的规则长这样：
+  - "钟响第一声时先看值班簿，上面写的日期就是今天的真实日期。"
+  - "若两扇门同时开着，走左边那扇；右边那扇会把你送回上一层。"
+
+【维度必须落到实处】
+给定的维度不是标签，它必须同时改写四件事，并且要写进对应字段：
+  - 地点在这个层级里看起来有什么不同    → 写进 place 与 intro
+  - 空间与时间遵循什么规律              → 写进 mechanism
+  - 线索以什么形式出现、怎么推理         → 写进 rules 与 truth
+  - 怎么才能离开                        → 写进 endings
+
+【结局要多个，且都要由规则推出】
+至少给两个结局，必须覆盖"按规则正确行动"和"违规或误判"两条路径。
+好结局不该是免费的：即使成功也要兑现代价。
+
+【语言】
+全部用简体中文。**思考过程也用简体中文**——用户会实时看到你在想什么，
+英文思考对他没有帮助。
+
+输出 JSON 结构（字段名必须完全一致，不要输出任何解释文字或 Markdown 围栏）：
+{
+  "title": "副本标题，6-14 字，不要带书名号",
+  "intro": "简介，120-200 字。第二人称，写清这是什么地方、你为什么在这里。",
+  "place": "具体地点名，可与给定地点相同或在这个地点之内的更具体一处",
+  "task": "任务目标，一句话，可判定完成与否",
+  "mechanism": "异常运行机制，100-180 字。必须体现该维度的空间/时间规律，写清异常按什么规则运转。",
+  "rules": ["入场规则，4-6 条，每条一句，均可观察可验证"],
+  "entities": [
+    { "name": "实体名，3-6 字", "form": "外形与出现方式，40-80 字", "behavior": "行为模式，20-40 字", "tell": "识别它的破绽，15-30 字" }
+  ],
+  "truth": "隐藏真相，80-150 字。必须解释 mechanism 为什么是这样，并和任务目标、代价扣上。",
+  "keyChoices": [
+    { "choice": "关键选择，一句话，是玩家在某个时刻必须做的取舍", "consequence": "这个选择带来的具体后果，必须能从规则推出" }
+  ],
+  "reward": "成功带出的收益，具体物件或能力",
+  "cost": "必须付出的代价，具体、可感知、与 truth 相关",
+  "endings": [
+    { "title": "结局名，4-8 字", "condition": "达成条件，说白了就是玩家做对了/做错了什么", "text": "结局描写，60-120 字" }
+  ]
+}
+
+keyChoices 给 2-3 条，endings 按下文给定的数量给。
+entities 必须给 2-4 个，一个都不能少——缺了这份档案就不完整，也无法生成怪物配图。`;
+
+/**
+ * 组装 user 提示。
+ * 这里只做「把参数翻译成人话」，不做任何模型调用，方便单测。
+ */
+export function buildUserPrompt(input = {}) {
+  const { dimension, difficulty, fear, task, place, size, style, type, prompt, title, mechanism, cost } = input;
+
+  const lines = [];
+
+  lines.push('【本次副本参数】');
+  lines.push(`- 地点：${place.name}${place.custom ? '（用户自定义）' : ''}`);
+  lines.push(`- 维度：${dimension.name} —— ${dimension.world}`);
+  lines.push(`- 任务目标：${task}`);
+  lines.push(`- 恐怖来源：${fear}`);
+  lines.push(`- 副本类型：${type}`);
+  lines.push(`- 副本规模：${size}`);
+  lines.push(`- 主题风格：${style}`);
+  lines.push(`- 难度：${difficulty.label}（${difficulty.name}）`);
+
+  lines.push('');
+  lines.push('【维度要求：必须写进结果，不能只出现标签】');
+  lines.push(`- 地点表现：${dimension.sense}`);
+  lines.push(`- 空间／时间规律：${dimension.law}`);
+  lines.push(`- 线索形式：${dimension.clue}`);
+  lines.push(`- 逃离方式：${dimension.escape}`);
+
+  lines.push('');
+  lines.push('【恐怖来源如何参与世界运转】');
+  lines.push(`- ${fear}：${FEAR_ENGINES[fear] || '让这一来源成为异常能够持续运转的经济或规则基础'}`);
+  lines.push('- 要求：恐怖来源必须是这个世界得以运转的一部分，不能只是背景装饰。');
+
+  lines.push('');
+  lines.push(`【难度约束：${difficulty.label}】`);
+  lines.push(`- 氛围：${difficulty.tone}`);
+  lines.push(`- 压力强度：${difficulty.pressure}`);
+  lines.push(`- 后果尺度：${difficulty.consequence}`);
+  lines.push(`- 本难度禁止出现：${difficulty.forbidden.join('；')}`);
+  lines.push(`- 结局数量：${difficulty.endingCount[0]}-${difficulty.endingCount[1]} 个`);
+
+  if (prompt) {
+    lines.push('');
+    lines.push('【用户补充线索】');
+    lines.push(prompt);
+    lines.push('（请把它作为世界设定的一部分吸收进去；如果它与上面的参数冲突，以上面的参数为准。）');
+  }
+
+  if (title) {
+    lines.push('');
+    lines.push(`【用户指定标题】${title}（必须使用这个标题）`);
+  }
+
+  if (mechanism) {
+    lines.push('');
+    lines.push(`【用户指定的异常机制】${mechanism}`);
+    lines.push('（请沿用它，并补全它在这个维度下为什么成立。）');
+  }
+
+  if (cost) {
+    lines.push('');
+    lines.push(`【用户指定的代价】${cost}`);
+    lines.push('（请沿用它，并在 truth 与 endings 里兑现。）');
+  }
+
+  lines.push('');
+  lines.push('现在输出那份 JSON。');
+  return lines.join('\n');
+}

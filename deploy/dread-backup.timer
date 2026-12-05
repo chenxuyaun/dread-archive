@@ -1,0 +1,13 @@
+[Unit]
+Description=Dread Archive 每日备份定时器
+
+[Timer]
+# 每天凌晨 3:30（服务器本地时区，Asia/Shanghai）
+OnCalendar=*-*-* 03:30:00
+# 关机/宕机错过的那次，开机后补跑
+Persistent=true
+# 加一点随机抖动，避免和其他定时任务撞在同一秒
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

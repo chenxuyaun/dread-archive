@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0b0b0d" />
+    <meta name="description" content="在阴影、禁忌与未知规则之间，构思新的恐怖副本。" />
+    <title>歧路档案 · 恐怖副本生成器</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <script src="/src/app.js" defer></script>
+  </head>
+  <body>
+    <div class="app-frame">
+      <div class="scene-masthead" aria-label="恐怖副本生成器">
+        <span class="scene-sigil" aria-hidden="true">
+          <svg viewBox="0 0 40 40" fill="none">
+            <circle cx="20" cy="20" r="17" stroke="currentColor" stroke-width="1.1" />
+            <path d="m20 5 4.1 10.9L36 16l-9.1 7 3.1 11L20 27.4 10 34l3.1-11L4 16l11.9-.1L20 5Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round" />
+            <circle cx="20" cy="20" r="3.1" stroke="currentColor" stroke-width="1" />
+          </svg>
+        </span>
+        <span class="scene-title-copy"><strong>恐怖副本生成器</strong><small>—— 每一次生成，都是新的恐惧 ——</small></span>
+      </div>
+      <aside class="sidebar" aria-label="主导航">
+        <a class="brand" href="#workbench" aria-label="恐怖副本生成器首页">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 40 40" fill="none">
+              <circle cx="20" cy="20" r="17" stroke="currentColor" stroke-width="1.1" />
+              <path d="m20 5 4.1 10.9L36 16l-9.1 7 3.1 11L20 27.4 10 34l3.1-11L4 16l11.9-.1L20 5Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round" />
+              <circle cx="20" cy="20" r="3.1" stroke="currentColor" stroke-width="1" />
+            </svg>
+          </span>
+          <span class="brand-copy">
+            <strong>恐怖副本生成器</strong>
+            <small>THE DREAD ARCHIVE</small>
+          </span>
+        </a>
+
+        <div class="side-label">创作空间</div>
+        <nav class="primary-nav" aria-label="工作区">
+          <button class="nav-item is-active" type="button" data-nav="workbench" aria-current="page">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v13H4zM8 9h8M8 12.5h5M8 16h3" /></svg>
+            <span>生成副本</span><kbd>01</kbd>
+          </button>
+          <button class="nav-item" type="button" data-nav="cases">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h10l4 4v11H5zM15 4.5v4h4M8.5 12h7M8.5 15.5h7" /></svg>
+            <span>我的副本</span><kbd>02</kbd>
+          </button>
+          <button class="nav-item" type="button" data-nav="rules">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14v15H5zM8 8h8M8 11.5h8M8 15h5" /><path d="m15.8 16.1 1.5 1.5 2.4-3" /></svg>
+            <span>副本图鉴</span><kbd>03</kbd>
+          </button>
+          <button class="nav-item" type="button" data-nav="guide">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 5.5c2.8-1.2 5.3-.8 7.5 1.2v13c-2.2-2-4.7-2.4-7.5-1.2zM19.5 5.5c-2.8-1.2-5.3-.8-7.5 1.2v13c2.2-2 4.7-2.4 7.5-1.2z" /><path d="M8 9h1.5M15 9h1.5" /></svg>
+            <span>规则设定</span><kbd>04</kbd>
+          </button>
+        </nav>
+
+        <div class="side-label side-label-spaced">管理</div>
+        <nav class="primary-nav" aria-label="系统设置">
+          <button class="nav-item" type="button" data-nav="account">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.2" /><path d="M5.5 20c.7-3.7 2.9-5.6 6.5-5.6s5.8 1.9 6.5 5.6" /></svg>
+            <span id="nav-account-label">登录 / 注册</span>
+          </button>
+          <button class="nav-item" type="button" data-nav="model">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M13 4v6M7 14v6" /><circle cx="15" cy="7" r="2" /><circle cx="9" cy="17" r="2" /></svg>
+            <span>系统设置</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-spacer"></div>
+        <section class="model-card quota-card" aria-label="今日生成额度">
+          <div class="model-card-top">
+            <span class="model-icon" aria-hidden="true">
+              <svg viewBox="0 0 20 20"><path d="M10 2.5 17 6v8l-7 3.5L3 14V6zM3.5 6.3 10 10l6.5-3.7M10 10v7" /></svg>
+            </span>
+            <span class="model-live"><i></i> 静态演示</span>
+          </div>
+          <strong>今日剩余生成次数</strong>
+          <div class="quota-number"><strong id="quota-left">—</strong><span id="quota-total">/ —</span></div>
+          <p id="quota-note">正在读取服务端额度</p>
+          <button class="text-link" type="button" data-nav="model">查看系统设置</button>
+        </section>
+        <div class="profile-row">
+          <span class="profile-avatar" id="profile-avatar">?</span>
+          <span class="profile-copy"><strong id="profile-name">未登录</strong><small id="profile-note">本地档案模式</small></span>
+          <button class="icon-button quiet" type="button" aria-label="账号" title="账号" data-nav="account">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.2" /><path d="M5.5 20c.7-3.7 2.9-5.6 6.5-5.6s5.8 1.9 6.5 5.6" /></svg>
+          </button>
+        </div>
+      </aside>
+
+      <main class="main-area">
+        <header class="topbar">
+          <div class="breadcrumb"><span>THE DREAD ARCHIVE</span><span class="crumb-divider">/</span><strong id="crumb-current">生成副本</strong></div>
+          <div class="topbar-actions">
+            <span class="warning-strip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 17H3L12 3Z"/><path d="M12 9v5m0 3h.01"/></svg>规则即是生存的唯一保障</span>
+            <button class="top-action" type="button" data-nav="account" aria-label="打开我的账号">
+              <span class="header-avatar" id="top-avatar" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.2"/><path d="M5.5 20c.7-3.7 2.9-5.6 6.5-5.6s5.8 1.9 6.5 5.6"/></svg></span>
+              <span id="top-account-label">登录 / 注册</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5H5v14h5M14 8l4 4-4 4M8 12h10"/></svg>
+            </button>
+          </div>
+        </header>
+        <div id="view-root" class="view-root" tabindex="-1"></div>
+        <footer class="page-footer"><span>THE DREAD ARCHIVE <span class="footer-dot">·</span> <span id="footer-mode">正在检测生成服务</span></span><span>在这里，每一个副本都是一场无法逃脱的噩梦。</span></footer>
+      </main>
+      <aside class="scene-epigraph" aria-label="档案室箴言"><span>ARCHIVE / 09</span><p>在这里，<br />每一个副本，都是一场无法逃脱的噩梦。</p><i></i></aside>
+    </div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>

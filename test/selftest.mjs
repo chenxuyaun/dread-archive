@@ -1,0 +1,345 @@
+/**
+ * selftest.mjs —— 无界面自检。不需要模型、不需要网络。
+ *
+ * 跑法：node test/selftest.mjs   或   npm test
+ *
+ * 覆盖的是"即使模型正常也可能出错"的那部分逻辑：
+ * 参数默认值、维度落到提示词、模型输出校验、以及会导致副本无解的规则取反。
+ */
+
+import {
+  DIMENSIONS,
+  DIFFICULTIES,
+  DEFAULT_DIFFICULTY,
+  DEFAULTS,
+  findDimension,
+  findDifficulty,
+  imageForPlace,
+} from '../server/catalog.mjs';
+import { buildUserPrompt, SYSTEM_PROMPT } from '../server/prompt.mjs';
+import { extractJson, stripLeadingIndex, findMirroredRules, validateRecord, makeCaseId } from '../server/validate.mjs';
+
+let pass = 0;
+let fail = 0;
+
+function check(name, ok, detail = '') {
+  if (ok) {
+    pass += 1;
+    console.log(`  ✓ ${name}`);
+  } else {
+    fail += 1;
+    console.log(`  ✗ ${name}${detail ? ` —— ${detail}` : ''}`);
+  }
+}
+
+/* ─────────────────────────────────────── 默认值与独立性 ─────────────── */
+
+console.log('== 默认参数 ==');
+{
+  check('默认难度是新手·微恐', findDifficulty(DEFAULTS.difficulty).label === '新手·微恐', findDifficulty(DEFAULTS.difficulty).label);
+  check('默认维度是现实层', findDimension(DEFAULTS.dimension).name === '现实层');
+  check('DEFAULT_DIFFICULTY 与表单默认一致', DEFAULT_DIFFICULTY === DEFAULTS.difficulty);
+}
+
+console.log('== 维度与难度互相独立 ==');
+{
+  // 六种维度 × 四种难度必须都能组合，不能出现"新手被映射成低维度"
+  let pairs = 0;
+  let conflicts = 0;
+  for (const dimension of DIMENSIONS) {
+    for (const difficulty of DIFFICULTIES) {
+      pairs += 1;
+      const prompt = buildUserPrompt({
+        dimension,
+        difficulty,
+        fear: '记忆与身份',
+        task: '寻找遗失的钥匙',
+        place: { name: '钟楼废墟', custom: false },
+        size: '中型副本',
+        style: '中式恐怖',
+        type: '恐怖探索',
+      });
+      // 每个组合里，维度名与难度标签都要同时出现，且互不覆盖
+      if (!prompt.includes(dimension.name) || !prompt.includes(difficulty.label)) conflicts += 1;
+    }
+  }
+  check(`24 种维度×难度组合都能组装提示词`, pairs === 24 && conflicts === 0, `pairs=${pairs} conflicts=${conflicts}`);
+}
+
+console.log('== 维度字段完整 ==');
+{
+  const required = ['world', 'sense', 'law', 'clue', 'escape'];
+  const missing = [];
+  for (const dimension of DIMENSIONS) {
+    for (const field of required) {
+      if (!dimension[field] || String(dimension[field]).length < 6) missing.push(`${dimension.name}.${field}`);
+    }
+  }
+  check('六个维度都带 world/sense/law/clue/escape', missing.length === 0, missing.join(', '));
+  check('维度数量是 6', DIMENSIONS.length === 6, String(DIMENSIONS.length));
+}
+
+/* ─────────────────────────────────────── 维度真的进了提示词 ─────────── */
+
+console.log('== 维度影响提示词 ==');
+{
+  const base = {
+    difficulty: findDifficulty('mild'),
+    fear: '空间与方向',
+    task: '寻找失踪居民',
+    place: { name: '地下长廊', custom: false },
+    size: '中型副本',
+    style: '中式恐怖',
+    type: '恐怖探索',
+  };
+  const mirror = buildUserPrompt({ ...base, dimension: findDimension('mirror') });
+  const dream = buildUserPrompt({ ...base, dimension: findDimension('dream') });
+
+  check('镜像层把 law 写进提示词', mirror.includes(findDimension('mirror').law));
+  check('梦境层把 law 写进提示词', dream.includes(findDimension('dream').law));
+  check('两种维度的提示词不同', mirror !== dream);
+  check('提示词要求维度不能只当标签', mirror.includes('不能只出现标签'));
+}
+
+/* ─────────────────────────────────────── 难度约束进提示词 ───────────── */
+
+console.log('== 难度约束 ==');
+{
+  const input = {
+    dimension: findDimension('reality'),
+    difficulty: findDifficulty('mild'),
+    fear: '信仰与仪式',
+    task: '调查异常生态',
+    place: { name: '荒弃校园', custom: false },
+    size: '小型副本',
+    style: '中式恐怖',
+    type: '规则怪谈',
+  };
+  const prompt = buildUserPrompt(input);
+  check('新手·微恐提示词禁止死亡倒计时', prompt.includes('死亡倒计时'));
+  check('新手·微恐提示词禁止血腥', prompt.includes('血腥'));
+  check('新手·微恐提示词禁止无解释惩罚', prompt.includes('没有任何提示就发生的惩罚'));
+  check('提示词写明后果可挽回', prompt.includes('可挽回'));
+
+  const nightmare = buildUserPrompt({ ...input, difficulty: findDifficulty('nightmare') });
+  check('极致难度不写死亡倒计时禁令', !nightmare.includes('死亡倒计时'));
+  check('极致难度允许低容错', nightmare.includes('容错极低'));
+}
+
+/* ─────────────────────────────────────── JSON 解析 ──────────────────── */
+
+console.log('== JSON 解析 ==');
+{
+  check('剥 ```json 围栏', extractJson('```json\n{"a":1}\n```')?.a === 1);
+  check('剥无语言围栏', extractJson('```\n{"a":2}\n```')?.a === 2);
+  check('前后有废话时截取', extractJson('好的：\n{"b":3}\n希望喜欢')?.b === 3);
+  check('非 JSON 返回 null', extractJson('完全没有结构') === null);
+  check('非字符串返回 null', extractJson(null) === null);
+}
+
+/* ─────────────────────────────────────── 序号剥离 ───────────────────── */
+
+console.log('== 序号剥离 ==');
+{
+  check('剥「1. 」', stripLeadingIndex('1. 钟响时先看值班簿') === '钟响时先看值班簿');
+  check('剥「2、」', stripLeadingIndex('2、禁止回应') === '禁止回应');
+  check('剥「R3：」', stripLeadingIndex('R3：沿着月光走') === '沿着月光走');
+  check('剥「(4) 」', stripLeadingIndex('(4) 天亮前离开') === '天亮前离开');
+  check('剥「5）」', stripLeadingIndex('5）不要回头') === '不要回头');
+  check('无序号不动', stripLeadingIndex('必须全程留在最后一节车厢') === '必须全程留在最后一节车厢');
+}
+
+/* ─────────────────────────────────────── 规则取反闸门 ───────────────── */
+
+console.log('== 规则取反闸门 ==');
+{
+  const mustCatch = [
+    ['完全取反', ['乘坐旋转木马必须在第三个孩子处停车', '乘坐旋转木马禁止在第三个孩子处停车']],
+    ['一具体一笼统', ['工牌必须挂在左胸', '工牌禁止挂在任何胸前位置']],
+    ['反义动作', ['若旋转木马在第三个座位停下，请立刻上车', '若旋转木马在第三个座位停下，请立刻下车']],
+  ];
+  for (const [name, rules] of mustCatch) {
+    check(`抓到 ${name}`, findMirroredRules(rules).length > 0, JSON.stringify(findMirroredRules(rules)));
+  }
+
+  const mustPass = [
+    ['条件不同', ['白天必须打开值班室的门', '听见广播提示音之后禁止打开值班室的门']],
+    ['主体不同', ['必须回答广播里的每一次点名', '听见有人叫你本名时必须保持沉默']],
+    ['进门即锁门的陷阱', ['未支付代价者，严禁进入旋转木马区', '未支付代价者，一旦进入旋转木马区严禁离开']],
+  ];
+  for (const [name, rules] of mustPass) {
+    check(`放过 ${name}`, findMirroredRules(rules).length === 0, JSON.stringify(findMirroredRules(rules)));
+  }
+}
+
+/* ─────────────────────────────────────── 结果校验 ───────────────────── */
+
+const goodRaw = {
+  title: '十三分钟的回廊',
+  intro:
+    '你在午夜被派去钟楼核对值班簿。楼里没有别人，但每一层的钟都停在不同的时刻，' +
+    '台阶上留着还没干的鞋印——鞋码和你一样。你手里只有一支笔和一张空白交接单。',
+  place: '钟楼废墟',
+  task: '在第一声钟响前把交接单填完并送回门厅',
+  mechanism:
+    '钟楼每十三分钟把走廊恢复成刚进门时的样子，包括你放下的东西和走过的痕迹。' +
+    '只有窗边有月光的楼梯不会重置，因此它也是唯一能用来判断自己走了多久的参照。',
+  rules: [
+    '第一次钟响时先翻看值班簿，上面写的日期才是今天的真实日期。',
+    '沿着窗边有月光的楼梯往下走，不要走中间那段。',
+    '若在台阶上看到与自己相同的鞋印，先在交接单上记下它的位置再继续。',
+    '不要在钟室里停留超过一个完整的十三分钟周期。',
+  ],
+  truth:
+    '报时机关是老钟匠留下的，他每天靠它确认晚归的人有没有安全离开。' +
+    '十三分钟的重置并不是困住人，而是把走错的路退回上一步——代价是你会忘掉这段时间里做过的事。',
+  entities: [
+    { name: '值夜人', form: '穿旧制服，帽檐下没有五官，只在整点出现', behavior: '沿环形楼梯巡视，遇人即停', tell: '影子比身体慢半拍' },
+    { name: '刻字者', form: '无实体，只以刻痕出现', behavior: '每过一轮多刻一行，内容互相矛盾', tell: '最新一行笔迹最用力' },
+  ],
+  keyChoices: [
+    { choice: '先核对值班簿，还是先去钟室', consequence: '核对会拿到真实日期，钟室则让你多循环一轮。' },
+    { choice: '带走黄铜钥匙，还是留在原处', consequence: '带走能多开一次门；留下则报时机关此后不再为你响。' },
+  ],
+  reward: '一把黄铜钥匙、一张写有真实日期的手绘路线图',
+  cost: '离开后你会忘掉这段回廊里的十三分钟，只记得一段很轻的钟声。',
+  endings: [
+    { title: '准点离场', condition: '在第二次钟响前核对完值班簿并从有月光的楼梯下行', text: '你推开门，街上的路灯刚好亮起。' },
+    { title: '多出来的一轮', condition: '在钟室里停留超过一个完整周期', text: '旋律第三次响起时，你又站在门厅。' },
+  ],
+};
+
+const mildInput = {
+  dimension: findDimension('reality'),
+  difficulty: findDifficulty('mild'),
+  fear: '时间与因果',
+  task: '寻找遗失的钥匙',
+  place: { name: '钟楼废墟', custom: false },
+  size: '中型副本',
+  style: '中式恐怖',
+  type: '恐怖探索',
+};
+
+console.log('== 结果校验 ==');
+{
+  const result = validateRecord(goodRaw, mildInput);
+  check('完整结果通过', result.ok, result.ok ? '' : `${result.field}/${result.reason}`);
+  if (result.ok) {
+    check('归一出 7 个必填字段', ['title', 'intro', 'mechanism', 'truth', 'reward', 'cost', 'task'].every((k) => result.record[k]));
+    check('规则 4 条', result.record.rules.length === 4, String(result.record.rules.length));
+    check('关键选择 2 条', result.record.keyChoices.length === 2);
+    check('结局 2 个', result.record.endings.length === 2);
+    // 这条曾经是空的：校验器漏读 entities，生成结果里一个怪物都没有
+    check('实体被保留下来', Array.isArray(result.record.entities) && result.record.entities.length === 2, String(result.record.entities?.length));
+    check('实体带名字与形态', result.record.entities[0]?.name === '值夜人' && Boolean(result.record.entities[0]?.form));
+    check('维度来自输入', result.record.dimension === '现实层');
+    check('难度来自输入', result.record.difficulty === '微恐');
+    check('封面图已挂上', result.record.image.includes('/assets/covers/'));
+    check('标记来源为 model', result.record.source === 'model');
+  }
+}
+
+console.log('== 拒绝不合格结果 ==');
+{
+  const cases = [
+    ['缺标题', { ...goodRaw, title: '' }, 'title'],
+    ['简介太短', { ...goodRaw, intro: '太短' }, 'intro'],
+    ['缺运行机制', { ...goodRaw, mechanism: '' }, 'mechanism'],
+    ['缺隐藏真相', { ...goodRaw, truth: '' }, 'truth'],
+    ['缺收益', { ...goodRaw, reward: '' }, 'reward'],
+    ['缺代价', { ...goodRaw, cost: '' }, 'cost'],
+    ['规则太少', { ...goodRaw, rules: ['只有一条'] }, 'rules'],
+    ['关键选择太少', { ...goodRaw, keyChoices: [{ choice: 'a', consequence: 'b' }] }, 'keyChoices'],
+    ['结局太少', { ...goodRaw, endings: [{ title: 'a', condition: 'b' }] }, 'endings'],
+    ['没有实体被拒', { ...goodRaw, entities: [] }, 'entities'],
+    ['规则互相取反', { ...goodRaw, rules: ['必须在第二个路口左转', '禁止在第二个路口左转', '钟响时看值班簿'] }, 'rules'],
+  ];
+  for (const [name, raw, field] of cases) {
+    const result = validateRecord(raw, mildInput);
+    check(`${name}被拒`, result.ok === false && result.field === field, result.ok ? '竟然通过' : `${result.field}/${result.reason}`);
+  }
+  check('null 被拒', validateRecord(null, mildInput).ok === false);
+  check('数组被拒', validateRecord([], mildInput).ok === false);
+}
+
+console.log('== 难度决定结局数量下限 ==');
+{
+  // 极致难度要求至少 3 个结局
+  const hardInput = { ...mildInput, difficulty: findDifficulty('nightmare') };
+  const twoEndings = validateRecord(goodRaw, hardInput);
+  check('极致难度下 2 个结局不够', twoEndings.ok === false && twoEndings.field === 'endings');
+
+  const threeEndings = validateRecord(
+    { ...goodRaw, endings: [...goodRaw.endings, { title: '第三种', condition: '选了第三条路', text: '……' }] },
+    hardInput
+  );
+  check('极致难度下 3 个结局通过', threeEndings.ok, threeEndings.ok ? '' : `${threeEndings.field}/${threeEndings.reason}`);
+}
+
+console.log('== 档案编号稳定 ==');
+{
+  const a = makeCaseId(mildInput);
+  const b = makeCaseId({ ...mildInput });
+  const c = makeCaseId({ ...mildInput, dimension: findDimension('dream') });
+  check('同参数同编号', a === b, `${a} vs ${b}`);
+  check('换维度换编号', a !== c);
+  check('编号格式 CASE-XXX', /^CASE-\d{3}$/.test(a), a);
+}
+
+console.log('== 封面图回落 ==');
+{
+  check('预设地点命中专属封面', imageForPlace('钟楼废墟') === '/assets/covers/clocktower.webp');
+  const custom1 = imageForPlace('废弃医院');
+  const custom2 = imageForPlace('废弃医院');
+  check('自定义地点稳定复用同一张', custom1 === custom2, `${custom1} vs ${custom2}`);
+  check('自定义地点也有图', Boolean(custom1));
+}
+
+console.log('== 模型改写地点时封面仍按用户所选 ==');
+{
+  // 实测踩到：用户选「荒弃校园」，模型把 place 写成「第十三中学」，
+  // 封面就回落成了不相干的 market.svg。封面必须跟用户的选择走。
+  const campusInput = { ...mildInput, place: { name: '荒弃校园', custom: false } };
+  const result = validateRecord({ ...goodRaw, place: '第十三中学旧教学楼' }, campusInput);
+  check('结果仍通过校验', result.ok, result.ok ? '' : `${result.field}/${result.reason}`);
+  if (result.ok) {
+    check('地点文字保留模型的更具体写法', result.record.place === '第十三中学旧教学楼', result.record.place);
+    check('封面按用户所选的地点取', result.record.image === '/assets/covers/school-garden.webp', result.record.image);
+  }
+}
+
+console.log('== 系统提示词自检 ==');
+{
+  check('系统提示要求自洽', SYSTEM_PROMPT.includes('前后必须自洽'));
+  check('系统提示要求规则可推理', SYSTEM_PROMPT.includes('规则必须可推理'));
+  check('系统提示要求多个结局', SYSTEM_PROMPT.includes('结局要多个'));
+  check('系统提示声明维度四个作用', SYSTEM_PROMPT.includes('地点在这个层级里看起来有什么不同'));
+  check('结构里含 keyChoices 与 endings', SYSTEM_PROMPT.includes('"keyChoices"') && SYSTEM_PROMPT.includes('"endings"'));
+
+  /**
+   * 提示词与校验器必须对齐。
+   *
+   * 这条是补上来的：曾经给校验器加了「必须有实体」，
+   * 却忘了把 entities 写进提示词的结构里，结果模型根本不知道要写，
+   * 每次生成都判不合格。这类"两边不一致"的错，只有对着比才查得出来。
+   */
+  const requiredByValidator = [
+    'title',
+    'intro',
+    'place',
+    'task',
+    'mechanism',
+    'rules',
+    'entities',
+    'truth',
+    'keyChoices',
+    'reward',
+    'cost',
+    'endings',
+  ];
+  const missing = requiredByValidator.filter((field) => !SYSTEM_PROMPT.includes(`"${field}"`));
+  check('提示词结构覆盖校验器要求的全部字段', missing.length === 0, `缺少 ${missing.join(', ')}`);
+}
+
+console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
+process.exit(fail === 0 ? 0 : 1);

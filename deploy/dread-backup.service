@@ -1,0 +1,25 @@
+[Unit]
+Description=Dread Archive 数据备份（数据库快照 + 配图包）
+After=network.target
+
+[Service]
+Type=oneshot
+User=www-data
+Group=www-data
+EnvironmentFile=/etc/dread-archive/dread.env
+Environment=DATA_DIR=/srv/dread-archive/data
+Environment=BACKUP_DIR=/srv/dread-archive-backups
+Environment=BACKUP_KEEP_DB=7
+Environment=BACKUP_KEEP_IMAGES=3
+ExecStart=/usr/local/bin/node22 /srv/dread-archive/tools/backup.mjs
+
+# 只放行备份目录可写；数据目录保持只读（VACUUM INTO 只读源库）
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/dread-archive-backups
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target
