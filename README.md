@@ -5,6 +5,16 @@ Node 生成服务。装配完成后，工作台的「开始生成」会真实调
 
 线上：**<https://horror.yuncai.site/>**
 
+![工作台](docs/screenshots/live-desktop.png)
+
+| 生成过程（SSE 流式） | 试玩（三资源 + 抉择） |
+| --- | --- |
+| ![构造过程](docs/screenshots/live-console.png) | ![试玩](docs/screenshots/live-play-choice.png) |
+
+| 对局记录与回放 | 分享出去的只读页 |
+| --- | --- |
+| ![回放](docs/screenshots/live-replay.png) | ![分享](docs/screenshots/live-share.png) |
+
 **没配置模型时站点照常可用**：页面明确显示「演示模式」，生成回退到预设样例，不会假装调用过模型。
 
 ---

@@ -1,7 +1,7 @@
 # linux.do 开源推荐 · 发帖稿
 
 > 用法：把下面「正文」整段粘进 linux.do 编辑器，图片单独上传后替换占位。
-> 需要你补的只有两处：`https://github.com/chenxuyaun/dread-archive`，以及确认图注。
+> 仓库地址已填好；你只需要上传图片、确认图注。
 > 标题给了三个备选，选一个。
 
 ---
@@ -136,5 +136,6 @@ AGPL-3.0。仓库：https://github.com/chenxuyaun/dread-archive
 > 自认为有意思的地方：WAL 下用 `VACUUM INTO` 做一致性备份、试玩引擎做成无随机数的纯函数所以对局只存选择序列就能回放。
 >
 > AGPL-3.0，仓库：https://github.com/chenxuyaun/dread-archive，491 项测试。
+
 
 
