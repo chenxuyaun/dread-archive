@@ -190,7 +190,13 @@ if (argv.includes("--play")) {
   await sleep(800);
   for (let i = 0; i < 20; i += 1) {
     if (await evaluate(`Boolean(document.querySelector(".play-ending"))`)) break;
-    await evaluate(`document.querySelector('[data-play-choice="force"]')?.click()`);
+    await evaluate(`(() => {
+      const pick = document.querySelector('[data-play-choice="force"]')
+        || document.querySelector('[data-play-choice="bold"]')
+        || document.querySelector('[data-play-choice="observe"]');
+      pick?.click();
+      return Boolean(pick);
+    })()`);
     await sleep(350);
   }
   for (let i = 0; i < 20; i += 1) {

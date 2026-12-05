@@ -174,6 +174,7 @@ console.log('== 公开读取（不带任何 cookie）==');
   check('带分享者名字', Boolean(json.ownerName), String(json.ownerName));
   check('带配图列表', Array.isArray(json.art) && json.art.length === 1, JSON.stringify(json.art));
   check('配图 URL 走分享路径', String(json.art?.[0]?.url).startsWith(`/api/shared/${token}/art/`), String(json.art?.[0]?.url));
+  check('公开接口带回热度', typeof json.popularity?.plays === 'number', JSON.stringify(json.popularity));
 
   // 不该泄露内部标识
   const raw = JSON.stringify(json);
@@ -264,4 +265,5 @@ try {
   /* ignore */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
 

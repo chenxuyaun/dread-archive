@@ -504,13 +504,23 @@ async function maybeRenderShareView() {
       )}</p><a class="button-primary" href="/">去生成一份自己的副本</a></div>`;
       return true;
     }
+    // 记住 token：分享页也能试玩，对局要记到这份副本上
+    sharedToken = token;
+    sharePopularity = res.data.popularity || null;
     currentRecord = res.data.record;
     currentCaseKey = null;
     root.innerHTML = previewMarkup(res.data.record, {
       share: true,
       art: res.data.art || [],
       ownerName: res.data.ownerName,
+      popularity: res.data.popularity || null,
     });
+    // 分享页没有走 bindWorkbench，试玩按钮要单独接上
+    root.querySelectorAll('[data-action="play"]').forEach((button) =>
+      button.addEventListener("click", () => {
+        startPlay();
+      })
+    );
     const crumb = document.querySelector("#crumb-current");
     if (crumb) crumb.textContent = "共享副本";
     document.title = `${res.data.record.title} · 歧路档案`;
@@ -648,13 +658,50 @@ let playStats = null;
 let playHistory = [];
 /** 回放状态：{ playsItem, choices, step } */
 let replayState = null;
+/** 分享页打开时的 token：让陌生人玩的那局也能记到这份副本上 */
+let sharedToken = null;
+/** 分享页拿到的全局热度 */
+let sharePopularity = null;
+/** 本人在本副本解锁过的结局标题 */
+let unlockedTitles = [];
 
 const PLAY_KIND_LABEL = { best: "最好结局", normal: "勉强离开", bad: "空手而归", lost: "理智归零" };
+
+/**
+ * 结局收集。
+ *
+ * 只显示"见到过没有"，没见到的用问号遮住标题但保留达成条件——
+ * 给个"下次怎么能拿到"的线索，比全遮住更想再来一局。
+ */
+function endingCollectionMarkup() {
+  const endings = Array.isArray(currentRecord?.endings) ? currentRecord.endings : [];
+  if (!endings.length) return "";
+  const seen = new Set(unlockedTitles);
+  const got = endings.filter((item) => seen.has(item.title)).length;
+  const rows = endings
+    .map((item) => {
+      const unlocked = seen.has(item.title);
+      return `<li class="ending-cell" data-unlocked="${unlocked ? "yes" : "no"}">
+        <span class="ending-cell-title">${unlocked ? esc(item.title || "未命名结局") : "？？？"}</span>
+        <span class="ending-cell-cond">${esc(item.condition || "达成条件未记录")}</span>
+      </li>`;
+    })
+    .join("");
+  return `<div class="play-collection">
+    <p class="play-collection-title">结局收集 <strong>${got}</strong> / ${endings.length}</p>
+    <ul class="ending-grid">${rows}</ul>
+  </div>`;
+}
 
 function playRecordText() {
   if (!playStats || !playStats.total) return "这会是这份副本的第一局记录。";
   const { total, clearRate, avgClue, byKind } = playStats;
-  return `本副本已记录 ${total} 局 · 通关率 ${clearRate}% · 平均线索 ${avgClue}（最好 ${byKind.best} 次 / 失败 ${byKind.lost} 次）`;
+  const totalEndings = Array.isArray(currentRecord?.endings) ? currentRecord.endings.length : 0;
+  const collected = totalEndings ? ` · 结局 ${Math.min(unlockedTitles.length, totalEndings)}/${totalEndings}` : "";
+  const hot = sharePopularity?.plays
+    ? ` · 全站 ${sharePopularity.plays} 次 / 通关率 ${sharePopularity.clearRate}%`
+    : "";
+  return `本副本已记录 ${total} 局 · 通关率 ${clearRate}% · 平均线索 ${avgClue}（最好 ${byKind.best} 次 / 失败 ${byKind.lost} 次）${collected}${hot}`;
 }
 
 function playHistoryMarkup() {
@@ -677,23 +724,33 @@ function paintPlayRecord() {
 
 /** 战绩和最近对局一起刷新（同一个接口） */
 async function loadPlayRecord() {
-  if (!currentCaseKey) {
+  // 分享页没有 caseKey，用 token 让服务端反解出副本
+  if (!currentCaseKey && !sharedToken) {
     playStats = null;
     playHistory = [];
+    unlockedTitles = [];
     paintPlayRecord();
     return;
   }
   try {
-    const res = await api(`/api/plays?caseKey=${encodeURIComponent(currentCaseKey)}`);
+    const query = currentCaseKey
+      ? `caseKey=${encodeURIComponent(currentCaseKey)}`
+      : `shareToken=${encodeURIComponent(sharedToken)}`;
+    const res = await api(`/api/plays?${query}`);
     playStats = res.data?.stats || null;
     playHistory = res.data?.plays || [];
+    unlockedTitles = res.data?.unlocked || [];
+    if (res.data?.popularity) sharePopularity = res.data.popularity;
   } catch {
     playStats = null;
     playHistory = [];
+    unlockedTitles = [];
   }
   paintPlayRecord();
   const box = document.querySelector("#play-history");
   if (box) box.innerHTML = playHistoryMarkup();
+  const collection = document.querySelector("#play-collection");
+  if (collection) collection.innerHTML = endingCollectionMarkup();
 }
 
 /** 一局结束就记下来。失败也算记录 —— 那正是"会失败"的证据。 */
@@ -705,6 +762,8 @@ async function savePlayRun(run) {
       method: "POST",
       body: {
         caseKey: currentCaseKey,
+        // 分享页上玩的人没有 caseKey，用 token 让服务端把记录挂到这份副本
+        shareToken: currentCaseKey ? null : sharedToken,
         recordId: run.record.id,
         title: run.record.title,
         difficulty: run.record.difficulty,
@@ -923,6 +982,7 @@ function playView() {
       ${run.ending?.text ? `<p class="play-ending-text">${esc(run.ending.text)}</p>` : ""}
       ${run.record.truth ? `<div class="play-truth"><strong>隐藏真相</strong><p>${esc(run.record.truth)}</p></div>` : ""}
       <p class="play-record" id="play-record">${esc(playRecordText())}</p>
+      <div id="play-collection">${endingCollectionMarkup()}</div>
       <div id="play-history">${playHistoryMarkup()}</div>
       <div class="play-ending-actions">
         <button class="button-primary" type="button" data-play="restart">再来一次</button>
@@ -2115,7 +2175,7 @@ function previewMarkup(record = currentRecord, options = {}) {
       </div>
       <div class="preview-actions">${
         share
-          ? `<a class="button-primary" href="/">${icon("seed")}生成我的副本</a><span class="shared-note">只读分享 · 由 ${esc(options.ownerName || "匿名")} 创建</span>`
+          ? `<button class="button-primary" type="button" data-action="play">${icon("pulse")}试玩这份副本</button><a class="plain-button" href="/">${icon("seed")}我也要做一个</a><span class="shared-note">只读分享 · 由 ${esc(options.ownerName || "匿名")} 创建${options.popularity?.plays ? ` · 已被玩 ${options.popularity.plays} 次` : ""}</span>`
           : `<button class="plain-button" type="button" data-action="play">${icon("pulse")}试玩</button><button class="plain-button" type="button" data-action="toggle-details">${icon("file")}查看详情</button><button class="plain-button" type="button" data-action="edit">${icon("book")}编辑</button><button class="button-secondary" type="button" data-action="save" aria-pressed="${saved}">${icon("bookmark")}${saved ? "已收藏" : "收藏副本"}</button><button class="plain-button" type="button" data-action="share">${icon("link")}分享链接</button><button class="plain-button" type="button" data-action="copy">${icon("file")}复制档案</button>`
       }</div>
       <details class="archive-detail"><summary>规则档案 · 结局与副本遗产</summary><section class="rule-block" aria-labelledby="rules-title"><div class="subhead-row"><h3 id="rules-title">入场须知</h3><small>RULES / 0${record.rules.length}</small></div><ol class="rule-list" id="rule-list">${record.rules.map((rule, index) => `<li><span class="rule-index">0${index + 1}</span><span class="rule-text">${esc(rule)}</span><span class="rule-marker">●</span></li>`).join("")}</ol></section><div id="case-endings">${endingsMarkup(record.endings)}</div><div class="preview-bottom"><div class="file-block"><h3>副本遗产</h3><p id="case-reward">${esc(record.reward)}</p></div><div class="file-block"><h3>副本代价</h3><p id="case-cost">${esc(record.cost)}</p></div></div></details>
@@ -2923,6 +2983,8 @@ maybeRenderShareView()
   // 把参数从地址栏去掉，避免刷新时重复提示
   window.history.replaceState({}, "", window.location.pathname);
 })();
+
+
 
 
 

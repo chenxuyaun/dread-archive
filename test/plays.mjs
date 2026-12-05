@@ -213,6 +213,55 @@ console.log('== 游客也能记 ==');
   check('不带 caseKey 时没有统计', list.json?.stats === null, JSON.stringify(list.json?.stats));
 }
 
+console.log('== 分享链接可以让别人来玩 ==');
+{
+  // 主人开分享
+  const share = await owner(`/api/cases/${otherCaseKey}/share`, { method: 'POST' });
+  const token = share.json?.token || '';
+  check('主人成功创建分享', Boolean(token), JSON.stringify(share.json).slice(0, 100));
+
+  // 陌生人拿着 token 记一局（不校验副本归属，但要校验 token 有效）
+  const played = await other('/api/plays', {
+    method: 'POST',
+    body: { ...play(['observe', 'bold'], 'normal', { endingTitle: '准点离场' }), shareToken: token },
+  });
+  check('凭分享 token 能记录对局', played.json?.ok === true, JSON.stringify(played.json).slice(0, 120));
+
+  // 没有 token 就不行
+  const noToken = await other('/api/plays', { method: 'POST', body: { ...play(['observe'], 'lost'), caseKey: otherCaseKey } });
+  check('没有 token 仍然 404', noToken.status === 404, String(noToken.status));
+
+  // 伪造 token 也不行
+  const fakeToken = await other('/api/plays', { method: 'POST', body: { ...play(['observe'], 'lost'), shareToken: 'not-a-real-token' } });
+  check('伪造 token 404', fakeToken.status === 404, String(fakeToken.status));
+
+  // 热度是跨用户的
+  const hot = await owner(`/api/plays?caseKey=${otherCaseKey}`);
+  check('热度统计到别人那一局', hot.json?.popularity?.plays === 3, JSON.stringify(hot.json?.popularity));
+  check('玩家数按人算', hot.json?.popularity?.players === 2, JSON.stringify(hot.json?.popularity));
+
+  // 陌生人自己看自己的记录：能读到，但统计只算他的
+  const mine = await other(`/api/plays?shareToken=${token}`);
+  check('凭 token 能读战绩', mine.json?.stats?.total === 1, JSON.stringify(mine.json?.stats));
+  check('读战绩时带热度', mine.json?.popularity?.plays === 3, JSON.stringify(mine.json?.popularity));
+}
+
+console.log('== 结局收集 ==');
+{
+  // 再补一局不同结局，收集数应该增加
+  const share = await owner(`/api/cases/${otherCaseKey}/share`, { method: 'POST' });
+  const token = share.json?.token;
+  await owner('/api/plays', {
+    method: 'POST',
+    body: { ...play(['observe', 'observe', 'follow', 'follow'], 'best', { endingTitle: '准点离场' }), caseKey: otherCaseKey },
+  });
+  const list = await owner(`/api/plays?caseKey=${otherCaseKey}`);
+  check('解锁列表返回已见结局', Array.isArray(list.json?.unlocked) && list.json.unlocked.length >= 2, JSON.stringify(list.json?.unlocked));
+
+  const guestUnlocked = await other(`/api/plays?shareToken=${token}`);
+  check('别人的收集不会被算进来', (guestUnlocked.json?.unlocked || []).length === 1, JSON.stringify(guestUnlocked.json?.unlocked));
+}
+
 console.log('== 删除副本级联清记录 ==');
 {
   await owner(`/api/cases/${caseKey}`, { method: 'DELETE' });
@@ -231,3 +280,5 @@ try {
   /* ignore */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
+

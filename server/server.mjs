@@ -40,7 +40,7 @@ import {
 } from './catalog.mjs';
 import { SYSTEM_PROMPT, buildUserPrompt } from './prompt.mjs';
 import { extractJson, validateRecord, describeFailure } from './validate.mjs';
-import { openDb, uuid, listCases, insertCase, findCaseForUser, updateCaseForUser, deleteCaseForUser, upsertImage, listImages, findImage, findUserById, findUserByUsername, findUserByLinuxdoSub, createUser, touchLogin, bindLinuxdo, saveOauthState, takeOauthState, purgeGuestAccounts, takeDailyUsage, readDailyUsage, purgeUsageBefore, insertPlay, listPlays, playStats, findActiveShare, createShare, revokeShares, findSharePayload, incrementShareViews } from './db.mjs';
+import { openDb, uuid, listCases, insertCase, findCaseForUser, updateCaseForUser, deleteCaseForUser, upsertImage, listImages, findImage, findUserById, findUserByUsername, findUserByLinuxdoSub, createUser, touchLogin, bindLinuxdo, saveOauthState, takeOauthState, purgeGuestAccounts, takeDailyUsage, readDailyUsage, purgeUsageBefore, insertPlay, listPlays, playStats, casePopularity, unlockedEndings, findActiveShare, createShare, revokeShares, findSharePayload, incrementShareViews } from './db.mjs';
 import {
   register as registerUser,
   login as loginUser,
@@ -1288,14 +1288,23 @@ async function handlePlayCreate(req, res, user) {
   }
 
   // caseKey 要么为空（本地样例），要么必须是自己的副本 ——
-  // 否则别人可以把对局记录挂到你的副本上，把战绩统计污染掉
-  const caseKey = body?.caseKey ? String(body.caseKey) : null;
+  // 否则别人可以把对局记录挂到你的副本上，把战绩统计污染掉。
+  // 例外：分享链接的持有者可以用 shareToken 记一局（分享出去就是为了让人玩）。
+  let caseKey = body?.caseKey ? String(body.caseKey) : null;
+  const shareToken = body?.shareToken ? String(body.shareToken) : null;
   if (caseKey) {
     const owned = findCaseForUser(caseKey, user.id);
     if (!owned) {
       sendJson(res, 404, { ok: false, kind: 'not-found' });
       return;
     }
+  } else if (shareToken) {
+    const shared = findSharePayload(shareToken);
+    if (!shared) {
+      sendJson(res, 404, { ok: false, kind: 'not-found' });
+      return;
+    }
+    caseKey = shared.caseKey;
   }
 
   const id = insertPlay({
@@ -1316,10 +1325,26 @@ async function handlePlayCreate(req, res, user) {
   sendJson(res, 200, { ok: true, id });
 }
 
-function handlePlayList(req, res, user, caseKey) {
-  const plays = listPlays(user.id, { caseKey, limit: 30 });
-  const stats = caseKey ? playStats(user.id, caseKey) : null;
-  sendJson(res, 200, { ok: true, plays, stats });
+function handlePlayList(req, res, user, caseKey, shareToken) {
+  // 分享页上玩的人没有 caseKey，用 token 反解
+  let resolved = caseKey;
+  if (!resolved && shareToken) {
+    const shared = findSharePayload(shareToken);
+    if (!shared) {
+      sendJson(res, 404, { ok: false, kind: 'not-found' });
+      return;
+    }
+    resolved = shared.caseKey;
+  }
+
+  const plays = listPlays(user.id, { caseKey: resolved, limit: 30 });
+  sendJson(res, 200, {
+    ok: true,
+    plays,
+    stats: resolved ? playStats(user.id, resolved) : null,
+    popularity: resolved ? casePopularity(resolved) : null,
+    unlocked: resolved ? unlockedEndings(user.id, resolved) : [],
+  });
 }
 
 /* ─────────────────────────────────────────── 编辑副本 ───────────────── */
@@ -1477,6 +1502,9 @@ function handleSharedView(req, res, token) {
     sharedAt: payload.sharedAt,
     views: payload.views + 1,
     art: images.map((i) => ({ target: i.target, kind: i.kind, url: `/api/shared/${token}/art/${i.target}` })),
+    // 这份副本被玩过多少次：分享页上给点"有人玩过"的证明
+    popularity: casePopularity(payload.caseKey),
+    playable: true,
   });
 }
 
@@ -1720,7 +1748,7 @@ const server = http.createServer((req, res) => {
       return;
     }
     if (req.method === 'GET') {
-      handlePlayList(req, res, actor.user, query.get('caseKey') || null);
+      handlePlayList(req, res, actor.user, query.get('caseKey') || null, query.get('shareToken') || null);
       return;
     }
     sendJson(res, 405, { ok: false, kind: 'badinput' });
@@ -1848,6 +1876,7 @@ function shutdown(signal) {
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
+
 
 
 

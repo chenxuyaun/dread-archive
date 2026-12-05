@@ -539,6 +539,19 @@ console.log('== 分享链接 ==');
   check('显示了副本标题', shareMode.title === '改过标题的云端副本', String(shareMode.title));
   check('有「生成我的副本」入口', shareMode.cta === true);
 
+  // 分享出去的最关键一步：陌生人能直接玩这份副本
+  const playBtn = await evaluate(`Boolean(document.querySelector('[data-action="play"]'))`);
+  check('分享页有试玩入口', playBtn === true);
+
+  await evaluate(`document.querySelector('[data-action="play"]').click()`);
+  await waitFor('分享页进入试玩', () => evaluate(`!!document.querySelector(".play-shell")`), 15000);
+  const sharedPlay = await evaluate(`(() => ({
+    choices: document.querySelectorAll("[data-play-choice]").length,
+    title: document.querySelector(".play-head h1")?.textContent,
+  }))()`);
+  check('分享页能开局', sharedPlay.choices === 3, JSON.stringify(sharedPlay));
+  check('试玩的是分享的副本', sharedPlay.title === '改过标题的云端副本', String(sharedPlay.title));
+
   // 回到工作台，后面还要继续测删除
   await send('Page.navigate', { url: `http://127.0.0.1:${APP_PORT}/` });
   await sleep(1500);

@@ -441,6 +441,19 @@ console.log('== 试玩：有状态、有资源、会失败 ==');
   check('会失败（理智归零）', ended === 'lost', String(ended));
   check('结算显示结局标题', Boolean(await evaluate(`document.querySelector(".play-ending h2")?.textContent`)), '');
 
+  // 结局收集：结算屏要有格子（未登录/未存档时全是锁定态）
+  const collection = await evaluate(`(() => {
+    const grid = document.querySelector("#play-collection .ending-grid");
+    const cells = grid ? grid.querySelectorAll(".ending-cell") : [];
+    return {
+      cells: cells.length,
+      unlocked: grid ? grid.querySelectorAll('.ending-cell[data-unlocked="yes"]').length : 0,
+      title: document.querySelector("#play-collection .play-collection-title")?.textContent || "",
+    };
+  })()`);
+  check('结算屏有结局收集', collection.cells >= 2, JSON.stringify(collection));
+  check('收集进度有分母', /结局收集\s*\d+\s*\/\s*\d+/.test(collection.title), collection.title);
+
   // 这一局要被记下来：结局屏上的战绩行会从"第一局"变成"已记录 1 局"
   const recordLine = await waitFor(
     '对局被记录',

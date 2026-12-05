@@ -1805,3 +1805,15 @@ body[data-share-mode="true"] .preview-panel {
 /* 页脚友链 */
 .footer-credit a { color: #c98a84; text-decoration: none; border-bottom: 1px solid rgba(201,138,132,.45); }
 .footer-credit a:hover { color: #e8a59c; border-bottom-color: #e8a59c; }
+
+/* 结局收集 */
+.play-collection { margin: 0 0 14px; padding: 12px 14px; border: 1px solid rgba(118,57,62,.45); background: rgba(14,12,15,.6); }
+.play-collection-title { margin: 0 0 9px; color: #9c8f8d; font: 10px var(--mono); letter-spacing: .12em; }
+.play-collection-title strong { color: #d8c9a6; font-size: 13px; }
+.ending-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 7px; margin: 0; padding: 0; list-style: none; }
+.ending-cell { padding: 7px 9px; border: 1px dashed rgba(118,57,62,.45); background: rgba(255,255,255,.02); }
+.ending-cell[data-unlocked="yes"] { border-style: solid; border-color: rgba(120,170,130,.55); background: rgba(120,170,130,.06); }
+.ending-cell-title { display: block; color: #857876; font: 500 12.5px var(--serif); }
+.ending-cell[data-unlocked="yes"] .ending-cell-title { color: #cfe0cd; }
+.ending-cell-cond { display: block; margin-top: 3px; color: #6f6462; font: 10px/1.5 var(--mono); }
+.ending-cell[data-unlocked="yes"] .ending-cell-cond { color: #8fa590; }

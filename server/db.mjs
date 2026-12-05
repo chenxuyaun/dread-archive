@@ -524,8 +524,7 @@ export function listPlays(userId, { caseKey = null, limit = 30 } = {}) {
  * 只统计"这一份副本、这个人"的记录：跨副本混在一起没有意义
  * （不同难度、不同线索上限，分母都不一样）。
  */
-export function playStats(userId, caseKey) {
-  const rows = getDb()
+export function playStats(userId, caseKey) {  const rows = getDb()
     .prepare('SELECT ending_kind, clue, turns FROM plays WHERE user_id = ? AND case_key = ?')
     .all(userId, caseKey);
 
@@ -543,6 +542,47 @@ export function playStats(userId, caseKey) {
     clearRate: total ? Math.round(((byKind.best + byKind.normal) / total) * 100) : 0,
     avgClue: total ? Math.round((clueSum / total) * 10) / 10 : 0,
   };
+}
+
+/**
+ * 这份副本被玩过多少次、被多少人玩过。
+ *
+ * 跨用户聚合，用来在副本/分享页显示"热度"——纯社交证明，
+ * 不含任何具体是谁玩的信息。
+ */
+export function casePopularity(caseKey) {
+  if (!caseKey) return { plays: 0, players: 0, clearRate: 0, bestRate: 0 };
+  const row = getDb()
+    .prepare(
+      `SELECT COUNT(*) AS plays,
+              COUNT(DISTINCT user_id) AS players,
+              SUM(CASE WHEN ending_kind IN ('best','normal') THEN 1 ELSE 0 END) AS clears,
+              SUM(CASE WHEN ending_kind = 'best' THEN 1 ELSE 0 END) AS bests
+         FROM plays WHERE case_key = ?`
+    )
+    .get(caseKey);
+  const plays = row.plays || 0;
+  return {
+    plays,
+    players: row.players || 0,
+    // 全站通关率 / 拿到最好结局的比例 —— 纯聚合，不含任何个人数据
+    clearRate: plays ? Math.round(((row.clears || 0) / plays) * 100) : 0,
+    bestRate: plays ? Math.round(((row.bests || 0) / plays) * 100) : 0,
+  };
+}
+
+/**
+ * 这个人在本副本里已经见过哪些结局。
+ *
+ * 用结局标题去重：引擎是确定性的，"见过"就等于解锁。
+ * 结局总数由前端按 record.endings.length 算，这里只返回见到的。
+ */
+export function unlockedEndings(userId, caseKey) {
+  if (!caseKey) return [];
+  return getDb()
+    .prepare('SELECT DISTINCT ending_title FROM plays WHERE user_id = ? AND case_key = ? AND ending_title IS NOT NULL')
+    .all(userId, caseKey)
+    .map((row) => row.ending_title);
 }
 
 /* ─────────────────────────────────────────── 游客清理 ───────────────── */
