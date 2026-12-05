@@ -732,6 +732,8 @@ let sharePopularity = null;
 let unlockedTitles = [];
 /** 每日副本上下文：非空表示当前这局算在"这一天"的挑战里 */
 let challengeDay = null;
+/** 当前口径下的个人最佳一局 */
+let playBest = null;
 
 const PLAY_KIND_LABEL = { best: "最好结局", normal: "勉强离开", bad: "空手而归", lost: "理智归零" };
 
@@ -759,6 +761,46 @@ function endingCollectionMarkup() {
     <p class="play-collection-title">结局收集 <strong>${got}</strong> / ${endings.length}</p>
     <ul class="ending-grid">${rows}</ul>
   </div>`;
+}
+
+/** 个人最佳那一行 */
+function bestLineText() {
+  if (!playBest) return "";
+  const kind = PLAY_KIND_LABEL[playBest.endingKind] || playBest.endingKind;
+  const title = playBest.endingTitle || kind;
+  return `个人最佳：${title}（${kind}）· 线索 ${playBest.clue} · ${playBest.turns} 步`;
+}
+
+/**
+ * 副本预览里的常驻结局图鉴。
+ *
+ * 结算屏的收集面板只能看一次；想让人"回去补齐"，得能在副本上随时看到进度。
+ */
+async function loadCaseCollection() {
+  const box = document.querySelector("#case-collection");
+  if (!box) return;
+  if (!currentCaseKey) {
+    box.hidden = true;
+    box.innerHTML = "";
+    return;
+  }
+  try {
+    const res = await api(`/api/plays?caseKey=${encodeURIComponent(currentCaseKey)}`);
+    unlockedTitles = res.data?.unlocked || [];
+    playBest = res.data?.best || null;
+    const endings = Array.isArray(currentRecord?.endings) ? currentRecord.endings : [];
+    if (!endings.length) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    box.innerHTML =
+      `<div class="preview-collection-head"><span>结局图鉴</span><small>${unlockedTitles.length} / ${endings.length}</small></div>` +
+      endingCollectionMarkup() +
+      (bestLineText() ? `<p class="preview-best">${esc(bestLineText())}</p>` : "");
+  } catch {
+    box.hidden = true;
+  }
 }
 
 function playRecordText() {
@@ -840,6 +882,7 @@ async function loadPlayRecord() {
     playStats = res.data?.stats || null;
     playHistory = res.data?.plays || [];
     unlockedTitles = res.data?.unlocked || [];
+    playBest = res.data?.best || null;
     if (res.data?.popularity) sharePopularity = res.data.popularity;
   } catch {
     playStats = null;
@@ -851,6 +894,7 @@ async function loadPlayRecord() {
   if (box) box.innerHTML = playHistoryMarkup();
   const collection = document.querySelector("#play-collection");
   if (collection) collection.innerHTML = endingCollectionMarkup();
+
 }
 
 /** 一局结束就记下来。失败也算记录 —— 那正是"会失败"的证据。 */
@@ -879,6 +923,8 @@ async function savePlayRun(run) {
       },
     });
     await loadPlayRecord();
+    // 战绩/最佳是异步拉回来的，重绘一次让结算屏把它们显示出来
+    if (document.body.dataset.currentView === "play" && playRun?.status === "ended") renderPlay();
   } catch {
     /* 记不上也不影响继续玩 */
   }
@@ -1128,6 +1174,7 @@ function playView() {
       ${run.ending?.text ? `<p class="play-ending-text">${esc(run.ending.text)}</p>` : ""}
       ${run.record.truth ? `<div class="play-truth"><strong>隐藏真相</strong><p>${esc(run.record.truth)}</p></div>` : ""}
       <p class="play-record" id="play-record">${esc(playRecordText())}</p>
+      ${bestLineText() ? `<p class="play-best">${esc(bestLineText())}</p>` : ""}
       <div id="play-collection">${endingCollectionMarkup()}</div>
       <div id="play-history">${playHistoryMarkup()}</div>
       <div class="play-ending-actions">
@@ -2317,6 +2364,7 @@ function previewMarkup(record = currentRecord, options = {}) {
       <p class="preview-task"><span>进入目标</span><strong id="case-task">${esc(record.task)}</strong></p>
       <p class="preview-story" id="case-intro">${esc(record.intro)}</p>
       <div id="case-art">${art}</div>
+      ${share ? "" : `<div class="preview-collection" id="case-collection" hidden></div>`}
       <section class="preview-features"><div class="features-heading"><h3>副本特色</h3><small>CASE SIGNALS</small></div><div class="feature-row"><span class="feature-mark">01</span><div><strong id="case-source">异常机制 · ${esc(record.fear)}</strong><p id="case-mechanism">${esc(record.mechanism)}</p></div></div><div class="feature-row"><span class="feature-mark">02</span><div><strong>隐藏真相</strong><p id="case-truth">${esc(record.truth)}</p></div></div></section>
       <div id="case-entities">${entitiesMarkup(record.entities)}</div>
       <div id="case-choices">${choicesMarkup(record.keyChoices)}</div>
@@ -3037,7 +3085,10 @@ function renderView(viewName) {
   // 切视图回到顶部：从试玩/档案库回来时，页面还停在上一个视图的滚动位置会很难受
   window.scrollTo({ top: 0, behavior: "instant" });
   // 工作台要顺带拉一次今日副本的全站战况（失败不影响页面）
-  if (viewName === "workbench") loadDailyStats();
+  if (viewName === "workbench") {
+    loadDailyStats();
+    loadCaseCollection();
+  }
   crumb.textContent = viewNames[viewName] || viewNames.workbench;
   document.querySelectorAll("[data-nav]").forEach((button) => {
     const active = button.dataset.nav === viewName;
@@ -3141,6 +3192,11 @@ maybeRenderShareView()
   // 把参数从地址栏去掉，避免刷新时重复提示
   window.history.replaceState({}, "", window.location.pathname);
 })();
+
+
+
+
+
 
 
 

@@ -40,7 +40,7 @@ import {
 } from './catalog.mjs';
 import { SYSTEM_PROMPT, buildUserPrompt } from './prompt.mjs';
 import { extractJson, validateRecord, describeFailure } from './validate.mjs';
-import { openDb, uuid, listCases, insertCase, findCaseForUser, updateCaseForUser, deleteCaseForUser, upsertImage, listImages, findImage, findUserById, findUserByUsername, findUserByLinuxdoSub, createUser, touchLogin, bindLinuxdo, saveOauthState, takeOauthState, purgeGuestAccounts, takeDailyUsage, readDailyUsage, purgeUsageBefore, insertPlay, listPlays, playStats, casePopularity, unlockedEndings, listPlaysByDay, dailyStats, findActiveShare, createShare, revokeShares, findSharePayload, incrementShareViews } from './db.mjs';
+import { openDb, uuid, listCases, insertCase, findCaseForUser, updateCaseForUser, deleteCaseForUser, upsertImage, listImages, findImage, findUserById, findUserByUsername, findUserByLinuxdoSub, createUser, touchLogin, bindLinuxdo, saveOauthState, takeOauthState, purgeGuestAccounts, takeDailyUsage, readDailyUsage, purgeUsageBefore, insertPlay, listPlays, playStats, casePopularity, unlockedEndings, listPlaysByDay, dailyStats, bestPlayForCase, bestPlayForDay, findActiveShare, createShare, revokeShares, findSharePayload, incrementShareViews } from './db.mjs';
 import {
   register as registerUser,
   login as loginUser,
@@ -1349,6 +1349,7 @@ function handlePlayList(req, res, user, caseKey, shareToken, day) {
       day,
       plays: listPlaysByDay(user.id, day),
       daily: dailyStats(day),
+      best: bestPlayForDay(user.id, day),
     });
     return;
   }
@@ -1371,6 +1372,7 @@ function handlePlayList(req, res, user, caseKey, shareToken, day) {
     stats: resolved ? playStats(user.id, resolved) : null,
     popularity: resolved ? casePopularity(resolved) : null,
     unlocked: resolved ? unlockedEndings(user.id, resolved) : [],
+    best: resolved ? bestPlayForCase(user.id, resolved) : null,
   });
 }
 
@@ -1903,6 +1905,7 @@ function shutdown(signal) {
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
+
 
 
 

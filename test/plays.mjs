@@ -256,6 +256,8 @@ console.log('== 结局收集 ==');
     body: { ...play(['observe', 'observe', 'follow', 'follow'], 'best', { endingTitle: '准点离场' }), caseKey: otherCaseKey },
   });
   const list = await owner(`/api/plays?caseKey=${otherCaseKey}`);
+  check('返回个人最佳', list.json?.best?.endingKind === 'best', JSON.stringify(list.json?.best));
+  check('最佳带上线索与步数', typeof list.json?.best?.clue === 'number' && typeof list.json?.best?.turns === 'number', JSON.stringify(list.json?.best));
   check('解锁列表返回已见结局', Array.isArray(list.json?.unlocked) && list.json.unlocked.length >= 2, JSON.stringify(list.json?.unlocked));
 
   const guestUnlocked = await other(`/api/plays?shareToken=${token}`);
@@ -306,6 +308,7 @@ try {
   /* ignore */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 
 

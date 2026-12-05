@@ -1856,3 +1856,21 @@ body[data-share-mode="true"] .preview-panel {
 
 /* 今日副本的按钮不该吃全局 .button-primary 的 100% 宽度 */
 .daily-banner .daily-button { width: auto !important; min-width: 168px; padding-inline: 22px; }
+
+/* 预览里的常驻结局图鉴 */
+.preview-collection { margin: 14px 0 2px; }
+.preview-collection[hidden] { display: none; }
+.preview-collection-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid rgba(151,96,100,.35); }
+.preview-collection-head span { color: #d7c6c0; font: 500 13px var(--serif); letter-spacing: .04em; }
+.preview-collection-head small { color: #9a8a87; font: 10px var(--mono); }
+.preview-collection .play-collection { margin: 0; padding: 0; border: 0; background: none; }
+.preview-collection .play-collection-title { display: none; }
+.preview-best { margin: 9px 0 0; color: #9fb6a5; font: 10.5px/1.6 var(--mono); }
+
+/* 结算屏的个人最佳 */
+.play-best { margin: 0 0 12px; padding: 6px 11px; border-left: 2px solid rgba(201,168,106,.6); background: rgba(201,168,106,.06); color: #cbb98f; font: 11px/1.7 var(--mono); }
+
+/* 操作按钮多了以后要能自然换行，别挤成一条 */
+.preview-actions { flex-wrap: wrap; justify-content: flex-start; }
+.preview-actions .plain-button,
+.preview-actions .button-secondary { flex: 0 0 auto; white-space: nowrap; }

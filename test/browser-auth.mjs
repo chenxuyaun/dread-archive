@@ -367,6 +367,19 @@ console.log('== 打开云端副本，配图回挂 ==');
   const title = await evaluate(`document.querySelector("#case-title")?.textContent`);
   check('打开的是同一份副本', title === '十三分钟的回廊', title);
 
+  // 云端副本打开后要出现常驻结局图鉴
+  const collection = await waitFor(
+    '结局图鉴出现',
+    () => evaluate(`(() => {
+      const box = document.querySelector("#case-collection");
+      if (!box || box.hidden) return null;
+      return { cells: box.querySelectorAll(".ending-cell").length, head: box.querySelector(".preview-collection-head small")?.textContent };
+    })()`),
+    15000
+  );
+  check('预览里有常驻结局图鉴', collection.cells >= 2, JSON.stringify(collection));
+  check('图鉴显示收集进度', /\d+\s*\/\s*\d+/.test(collection.head || ""), String(collection.head));
+
   const artBack = await waitFor(
     '已画好的图回挂',
     () => evaluate(`(() => {
@@ -552,6 +565,28 @@ console.log('== 分享链接 ==');
   check('分享页能开局', sharedPlay.choices === 3, JSON.stringify(sharedPlay));
   check('试玩的是分享的副本', sharedPlay.title === '改过标题的云端副本', String(sharedPlay.title));
 
+  // 在分享页上打完一局：既验证"陌生人能玩"，也验证个人最佳会算进来
+  await waitFor(
+    '分享页打到结算',
+    () => evaluate(`(() => {
+      if (document.querySelector(".play-ending")) return "ended";
+      const pick = document.querySelector('[data-play-choice="force"]')
+        || document.querySelector('[data-play-choice="bold"]')
+        || document.querySelector('[data-play-choice="observe"]');
+      pick?.click();
+      return "";
+    })()`),
+    40000,
+    400
+  );
+  const bestLine = await evaluate(`(() => {
+    const ending = Boolean(document.querySelector(".play-ending"));
+    const record = document.querySelector("#play-record")?.textContent || "";
+    const best = document.querySelector(".play-best")?.textContent || "";
+    return JSON.stringify({ ending, record, best, view: document.body.dataset.currentView });
+  })()`);
+  check('分享页也能记个人最佳', /个人最佳/.test(bestLine), bestLine);
+
   // 回到工作台，后面还要继续测删除
   await send('Page.navigate', { url: `http://127.0.0.1:${APP_PORT}/` });
   await sleep(1500);
@@ -625,4 +660,7 @@ try {
   /* ignore */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
+
+
 

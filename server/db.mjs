@@ -592,6 +592,47 @@ export function unlockedEndings(userId, caseKey) {
     .map((row) => row.ending_title);
 }
 
+/**
+ * 挑出"最好的一局"。
+ *
+ * 排序口径：结局档次 > 线索 > 步数少（同样的线索，走得短说明更利落）。
+ * 引擎是确定性的，所以这个排序纯靠结算数据就够，不需要额外打分。
+ */
+const ENDING_RANK = { best: 3, normal: 2, bad: 1, lost: 0 };
+
+function pickBest(rows) {
+  let best = null;
+  for (const row of rows) {
+    if (!best) {
+      best = row;
+      continue;
+    }
+    const a = ENDING_RANK[row.ending_kind] ?? 0;
+    const b = ENDING_RANK[best.ending_kind] ?? 0;
+    if (a > b || (a === b && row.clue > best.clue) || (a === b && row.clue === best.clue && row.turns < best.turns)) {
+      best = row;
+    }
+  }
+  if (!best) return null;
+  return {
+    endingKind: best.ending_kind,
+    endingTitle: best.ending_title,
+    clue: best.clue,
+    turns: best.turns,
+    createdAt: best.created_at,
+  };
+}
+
+export function bestPlayForCase(userId, caseKey) {
+  if (!caseKey) return null;
+  return pickBest(getDb().prepare('SELECT * FROM plays WHERE user_id = ? AND case_key = ?').all(userId, caseKey));
+}
+
+export function bestPlayForDay(userId, day) {
+  if (!day) return null;
+  return pickBest(getDb().prepare('SELECT * FROM plays WHERE user_id = ? AND challenge_day = ?').all(userId, day));
+}
+
 /* ─────────────────────────────────────────── 每日副本 ───────────────── */
 
 /** 某人某一天的所有挑战记录 */

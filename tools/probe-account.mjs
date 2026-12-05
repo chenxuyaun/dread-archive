@@ -134,7 +134,15 @@ console.log(`   云端副本：${JSON.stringify(cardInfo)}`);
 
 if (!cardInfo) {
   console.log('   没有云端副本可打开，只截档案库');
-  const shot = await send('Page.captureScreenshot', { format: 'png' });
+  // 把结局图鉴滚进视野，截图才看得到
+await evaluate(`(() => {
+  const el = document.querySelector('#case-collection');
+  if (el && !el.hidden) el.scrollIntoView({ block: 'center' });
+  return true;
+})()`);
+await sleep(600);
+
+const shot = await send('Page.captureScreenshot', { format: 'png' });
   writeFileSync(shotPath, Buffer.from(shot.data, 'base64'));
   console.log(`截图: ${shotPath}`);
   ws.close();
@@ -251,6 +259,14 @@ if (argv.includes("--resume-check")) {
   console.log(`   是否接着玩：${String(afterReload || "").includes("第 2 回合") ? "是" : "否"}`);
 }
 
+// 把结局图鉴滚进视野，截图才看得到
+await evaluate(`(() => {
+  const el = document.querySelector('#case-collection');
+  if (el && !el.hidden) el.scrollIntoView({ block: 'center' });
+  return true;
+})()`);
+await sleep(600);
+
 const shot = await send('Page.captureScreenshot', { format: 'png' });
 writeFileSync(shotPath, Buffer.from(shot.data, 'base64'));
 console.log(`截图: ${shotPath}`);
@@ -263,5 +279,7 @@ try {
 } catch {
   /* ignore */
 }
+
+
 
 
