@@ -74,9 +74,9 @@ const app = spawn(process.execPath, [join('server', 'server.mjs')], {
 });
 await waitFor('应用就绪', async () => (await fetch(`http://127.0.0.1:${APP_PORT}/api/health`)).ok);
 
-/** 读完整个 SSE 流，按顺序记录事件 */
-async function readStream(body) {
-  const response = await fetch(`http://127.0.0.1:${APP_PORT}/api/generate/stream`, {
+/** 读完整个 SSE 流，按顺序记录事件；baseUrl 默认指向主实例 */
+async function readStream(body, baseUrl = `http://127.0.0.1:${APP_PORT}`) {
+  const response = await fetch(`${baseUrl}/api/generate/stream`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
     body: JSON.stringify(body),
@@ -218,6 +218,75 @@ console.log('== 未配置模型时给出明确错误 ==');
   demoApp.kill();
 }
 
+/* ── 重试：第一次结构不合格时要能说清"在补什么" ───────────────── */
+
+console.log('== 重试要带上具体原因 ==');
+{
+  const BAD_PORT = 18861;
+  const BAD_APP_PORT = 18862;
+  const badData = mkdtempSync(join(tmpdir(), 'dread-retry-'));
+
+  // 前 1 次返回规则只有 1 条的结构 -> 必被校验拒绝，第 2 次正常
+  const badMock = spawn(process.execPath, [join('test', 'mock-upstream.mjs'), String(BAD_PORT), '0'], {
+    stdio: 'inherit',
+    env: { ...process.env, MOCK_BAD_FIRST: '1' },
+  });
+  const badApp = spawn(process.execPath, [join('server', 'server.mjs')], {
+    stdio: 'inherit',
+    env: {
+      ...process.env,
+      PORT: String(BAD_APP_PORT),
+      HOST: '127.0.0.1',
+      DATA_DIR: badData,
+      LLM_BASE_URL: `http://127.0.0.1:${BAD_PORT}/v1`,
+      LLM_KEY: 'k',
+      LLM_MODEL: 'mock',
+      RETRIES: '1',
+      DAILY_CAP: '100',
+    },
+  });
+
+  await waitFor('重试实例就绪', async () => {
+    try {
+      const res = await fetch(`http://127.0.0.1:${BAD_APP_PORT}/api/health`);
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }, 20000);
+
+  const streamed = await readStream(
+    {
+      dimension: '现实层',
+      difficulty: '微恐',
+      place: '钟楼废墟',
+      fear: '时间与因果',
+      task: '寻找遗失的钥匙',
+      type: '恐怖探索',
+      size: '中型副本',
+      style: '中式恐怖',
+    },
+    `http://127.0.0.1:${BAD_APP_PORT}`
+  );
+
+  const events = streamed.events;
+  const retryStage = events.find((e) => e.event === 'stage' && e.payload.name === 'retry');
+  check('出现了重试阶段', Boolean(retryStage), JSON.stringify(events.map((e) => e.event)));
+  check('重试阶段说明了原因', /规则/.test(retryStage?.payload?.detail || ''), String(retryStage?.payload?.detail));
+
+  const done = events.find((e) => e.event === 'done');
+  check('第二次尝试通过', done?.payload?.attempts === 2, String(done?.payload?.attempts));
+
+  badApp.kill();
+  badMock.kill();
+  await sleep(300);
+  try {
+    rmSync(badData, { recursive: true, force: true });
+  } catch {
+    /* ignore */
+  }
+}
+
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 
 app.kill();
@@ -229,3 +298,4 @@ try {
   /* ignore */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+

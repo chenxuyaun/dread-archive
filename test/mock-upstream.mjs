@@ -16,6 +16,22 @@ const PORT = Number(process.argv[2] || 18799);
  */
 const DELAY_MS = Number(process.argv[3] || process.env.MOCK_DELAY_MS || 0);
 
+/**
+ * 前 N 次返回"结构不合格"的副本（规则只留 1 条），用来验证重试路径。
+ * MOCK_BAD_FIRST=1 就表示第一次调用不合格、第二次正常。
+ */
+const BAD_FIRST = Number(process.env.MOCK_BAD_FIRST || 0);
+let requestCount = 0;
+
+/** 按 BAD_FIRST 决定这次返回合格还是不合格的结构 */
+function pickRecord() {
+  requestCount += 1;
+  if (BAD_FIRST > 0 && requestCount <= BAD_FIRST) {
+    return { ...MOCK_RECORD, rules: MOCK_RECORD.rules.slice(0, 1) };
+  }
+  return MOCK_RECORD;
+}
+
 export const MOCK_RECORD = {
   title: '十三分钟的回廊',
   intro:
@@ -86,7 +102,8 @@ if (invokedDirectly) {
           send({ choices: [{ index: 0, delta, finish_reason: finish }], usage: null });
 
         const reasoningBits = ['正在', '构思', '副本', '结构…'];
-        const contentText = JSON.stringify(MOCK_RECORD);
+        const chosen = pickRecord();
+  const contentText = JSON.stringify(chosen);
         const contentBits = contentText.match(/[\s\S]{1,60}/g) || [contentText];
 
         const finish = () => {
@@ -112,7 +129,7 @@ if (invokedDirectly) {
       }
 
       const buf = Buffer.from(
-        JSON.stringify({ choices: [{ message: { content: JSON.stringify(MOCK_RECORD) }, finish_reason: 'stop' }] }),
+        JSON.stringify({ choices: [{ message: { content: JSON.stringify(pickRecord()) }, finish_reason: 'stop' }] }),
         'utf8'
       );
       const reply = () => {
@@ -125,3 +142,4 @@ if (invokedDirectly) {
   });
   server.listen(PORT, '127.0.0.1', () => console.log(`[mock] 假上游监听 127.0.0.1:${PORT}`));
 }
+

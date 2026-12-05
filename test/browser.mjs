@@ -481,6 +481,16 @@ console.log('== 试玩：有状态、有资源、会失败 ==');
   const shareBtn = await evaluate(`Boolean(document.querySelector('[data-play="share-result"]'))`);
   check('结算屏有分享战绩按钮', shareBtn === true);
 
+  // 「接下来」引导：三个出口都在
+  const nextLinks = await evaluate(
+    `Array.from(document.querySelectorAll(".play-next [data-play]")).map((el) => el.dataset.play)`
+  );
+  check(
+    '结算屏给出下一步',
+    ['next-daily', 'next-playbook', 'next-generate'].every((id) => nextLinks.includes(id)),
+    JSON.stringify(nextLinks)
+  );
+
   // 这一局要被记下来：结局屏上的战绩行会从"第一局"变成"已记录 1 局"
   const recordLine = await waitFor(
     '对局被记录',

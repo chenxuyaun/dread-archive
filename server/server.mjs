@@ -751,8 +751,11 @@ async function handleGenerateStream(req, res) {
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
       if (closed) return;
       if (attempt > 1) {
-        send('stage', { name: 'retry', label: `第 ${attempt} 次尝试`, detail: '上一次结构不合格' });
-        log(`第 ${attempt} 次尝试开始`, 'warn');
+        // 重试不能只说"上一次不合格"——把具体哪一项不合格带出来，
+        // 用户才知道这次等待是在补什么
+        const why = lastFailure ? lastFailure.message : '上一次结构不合格';
+        send('stage', { name: 'retry', label: `第 ${attempt} 次尝试`, detail: why });
+        log(`第 ${attempt} 次尝试开始（上次：${why}）`, 'warn');
       }
 
       let reasoningChars = 0;

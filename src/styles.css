@@ -1911,3 +1911,10 @@ body[data-share-mode="true"] .preview-panel {
 @media (max-width: 760px) {
   .difficulty-shape { display: none; }
 }
+
+/* 结算屏的「接下来」指引 */
+.play-next { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin: 14px 0 0; padding-top: 12px; border-top: 1px dashed rgba(151,96,100,.35); }
+.play-next-label { color: #7d7070; font: 10px var(--mono); letter-spacing: .12em; }
+.play-next .small-link { display: inline-flex; align-items: center; gap: 5px; color: #b98b86; font-size: 11.5px; }
+.play-next .small-link:hover { color: #e0b1a8; }
+.play-next .small-link svg { width: 13px; height: 13px; }

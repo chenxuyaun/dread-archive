@@ -1200,6 +1200,12 @@ function playView() {
         <button class="plain-button" type="button" data-play="share-result">${icon("link")}分享战绩</button>
         <button class="plain-button" type="button" data-play="back">回到副本</button>
       </div>
+      <div class="play-next">
+        <span class="play-next-label">接下来</span>
+        <button class="small-link" type="button" data-play="next-daily">${icon("pulse")}试试今日副本</button>
+        <button class="small-link" type="button" data-play="next-playbook">${icon("book")}看战绩册</button>
+        <button class="small-link" type="button" data-play="next-generate">${icon("seed")}生成一份新的</button>
+      </div>
     </section>`
       : "";
 
@@ -1286,6 +1292,19 @@ function bindPlay() {
       renderPlay();
     } else if (control.dataset.play === "share-result") {
       sharePlayResult();
+    } else if (control.dataset.play === "next-daily") {
+      // 直接从结算屏跳去今日副本：换掉 currentRecord，startPlay 会重开一局
+      startDailyPlay();
+    } else if (control.dataset.play === "next-playbook") {
+      root.onclick = null;
+      playRun = null;
+      challengeDay = null;
+      renderView("playbook");
+    } else if (control.dataset.play === "next-generate") {
+      root.onclick = null;
+      playRun = null;
+      challengeDay = null;
+      renderView("workbench");
     } else if (control.dataset.play === "back") {
       root.onclick = null;
       playRun = null;
