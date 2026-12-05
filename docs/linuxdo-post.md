@@ -1,7 +1,7 @@
 # linux.do 开源推荐 · 发帖稿
 
 > 用法：把下面「正文」整段粘进 linux.do 编辑器，图片单独上传后替换占位。
-> 需要你补的只有两处：`{{仓库地址}}`，以及确认图注。
+> 需要你补的只有两处：`https://github.com/chenxuyaun/dread-archive`，以及确认图注。
 > 标题给了三个备选，选一个。
 
 ---
@@ -99,7 +99,7 @@ SQLite 开着 WAL。线上实测：`dread.db` 只有 4 KB，真正的数据在 9
 一台 1C1G 的机器足够。要求 Node 22（`node:sqlite` 是 22 才有的）。
 
 ```bash
-git clone {{仓库地址}} && cd dread-archive
+git clone https://github.com/chenxuyaun/dread-archive && cd dread-archive
 cp .env.example .env   # 填 LLM_* 和 IMAGE_*
 npm run build
 node --env-file=.env server/server.mjs
@@ -114,7 +114,7 @@ node --env-file=.env server/server.mjs
 
 ### 开源与后续
 
-AGPL-3.0。仓库：{{仓库地址}}
+AGPL-3.0。仓库：https://github.com/chenxuyaun/dread-archive
 
 测试目前 **491 项**，分 15 个套件（单元 / 集成 / 流式 / 浏览器端 / 生图重试 / 备份 / 账号 / 分享 / 试玩规则 / 对局记录 / 优雅退出）。
 
@@ -135,5 +135,6 @@ AGPL-3.0。仓库：{{仓库地址}}
 > 技术上是零依赖 Node 22 单文件服务 + 内置 SQLite，前端原生三件套。
 > 自认为有意思的地方：WAL 下用 `VACUUM INTO` 做一致性备份、试玩引擎做成无随机数的纯函数所以对局只存选择序列就能回放。
 >
-> AGPL-3.0，仓库：{{仓库地址}}，491 项测试。
+> AGPL-3.0，仓库：https://github.com/chenxuyaun/dread-archive，491 项测试。
+
 
