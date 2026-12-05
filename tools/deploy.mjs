@@ -7,7 +7,11 @@
  *   node tools/deploy.mjs --dry-run   只看会做什么
  *   node tools/deploy.mjs             真部署
  *
- * 前置：ssh 124 免密、服务器 sudo -n 免密、nginx 已有 horror.yuncai.site 配置。
+ * 前置：ssh <DEPLOY_HOST> 免密、服务器 sudo -n 免密、nginx 已有 horror.yuncai.site 配置。
+ *
+ * 部署目标不写死在代码里（这个仓库是公开的）：
+ *   优先读环境变量 DEPLOY_HOST，其次读本目录下的 .deploy-host（已 gitignore）。
+ *   两个都没有就报错退出，避免误连到别人的机器。
  *
  * 设计取舍：
  *   - 不碰 nginx 的证书段，只改 proxy_pass 的上游端口，避免破坏已签好的证书配置
@@ -25,7 +29,28 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const APP = resolve(HERE, '..');
 const DRY_RUN = process.argv.includes('--dry-run');
 
-const HOST = '124';
+/**
+ * 部署目标：不把主机名写进公开仓库。
+ * 环境变量优先，其次读本地 .deploy-host（已 gitignore）。
+ */
+function resolveDeployHost() {
+  const fromEnv = String(process.env.DEPLOY_HOST || '').trim();
+  if (fromEnv) return fromEnv;
+  const localFile = join(APP, '.deploy-host');
+  if (existsSync(localFile)) {
+    const fromFile = readFileSync(localFile, 'utf8').trim();
+    if (fromFile) return fromFile;
+  }
+  return '';
+}
+
+const HOST = resolveDeployHost();
+if (!HOST) {
+  console.error('未配置部署目标。二选一：');
+  console.error('  DEPLOY_HOST=your-server node tools/deploy.mjs');
+  console.error(`  echo your-server > ${join(APP, '.deploy-host')}`);
+  process.exit(1);
+}
 const DOMAIN = 'horror.yuncai.site';
 const SSH = ['-o', 'BatchMode=yes'];
 const REMOTE_DIR = '/srv/dread-archive';

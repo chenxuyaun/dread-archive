@@ -415,7 +415,7 @@ nginx 上游端口）→ 公网实测。任何一步失败就中止，不会假�
 ```bash
 npm run build
 tar -czf /tmp/dread.tgz dist server package.json
-scp /tmp/dread.tgz 124:/tmp/ && ssh 124 'sudo rm -rf /srv/dread-archive && ...'
+scp /tmp/dread.tgz your-server:/tmp/ && ssh your-server 'sudo rm -rf /srv/dread-archive && ...'
 # 服务器上再配 systemd unit 与 nginx 反代
 ```
 
