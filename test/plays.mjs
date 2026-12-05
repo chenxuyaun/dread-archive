@@ -290,6 +290,23 @@ console.log('== 每日副本 ==');
   check('非法日期被拒', badDay.status === 400, String(badDay.status));
 }
 
+console.log('== 战绩册汇总 ==');
+{
+  const res = await owner('/api/plays/summary');
+  check('汇总能读', res.json?.ok === true, JSON.stringify(res.json).slice(0, 120));
+  const list = res.json?.cases || [];
+  check('列出玩过的副本', list.length >= 1, String(list.length));
+  const first = list.find((item) => item.caseKey === otherCaseKey) || list[0];
+  check('带局数与通关率', typeof first?.plays === 'number' && typeof first?.clearRate === 'number', JSON.stringify(first));
+  check('带结局收集数', typeof first?.endingsSeen === 'number' && typeof first?.endingsTotal === 'number', JSON.stringify(first));
+  check('按最近游玩倒序', list.length < 2 || list[0].lastAt >= list[1].lastAt, JSON.stringify(list.map((i) => i.lastAt)));
+  check('每日挑战单独汇总', (res.json?.daily?.days || 0) >= 1, JSON.stringify(res.json?.daily));
+
+  const otherSummary = await other('/api/plays/summary');
+  const mine = new Set((otherSummary.json?.cases || []).map((i) => i.caseKey));
+  check('别人只看到自己的战绩', !mine.has(caseKey) || mine.size === 1, JSON.stringify([...mine]).slice(0, 120));
+}
+
 console.log('== 删除副本级联清记录 ==');
 {
   await owner(`/api/cases/${caseKey}`, { method: 'DELETE' });

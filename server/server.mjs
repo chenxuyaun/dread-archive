@@ -40,7 +40,7 @@ import {
 } from './catalog.mjs';
 import { SYSTEM_PROMPT, buildUserPrompt } from './prompt.mjs';
 import { extractJson, validateRecord, describeFailure } from './validate.mjs';
-import { openDb, uuid, listCases, insertCase, findCaseForUser, updateCaseForUser, deleteCaseForUser, upsertImage, listImages, findImage, findUserById, findUserByUsername, findUserByLinuxdoSub, createUser, touchLogin, bindLinuxdo, saveOauthState, takeOauthState, purgeGuestAccounts, takeDailyUsage, readDailyUsage, purgeUsageBefore, insertPlay, listPlays, playStats, casePopularity, unlockedEndings, listPlaysByDay, dailyStats, bestPlayForCase, bestPlayForDay, findActiveShare, createShare, revokeShares, findSharePayload, incrementShareViews } from './db.mjs';
+import { openDb, uuid, listCases, insertCase, findCaseForUser, updateCaseForUser, deleteCaseForUser, upsertImage, listImages, findImage, findUserById, findUserByUsername, findUserByLinuxdoSub, createUser, touchLogin, bindLinuxdo, saveOauthState, takeOauthState, purgeGuestAccounts, takeDailyUsage, readDailyUsage, purgeUsageBefore, insertPlay, listPlays, playStats, casePopularity, unlockedEndings, listPlaysByDay, dailyStats, bestPlayForCase, bestPlayForDay, playSummary, dailySummary, findActiveShare, createShare, revokeShares, findSharePayload, incrementShareViews } from './db.mjs';
 import {
   register as registerUser,
   login as loginUser,
@@ -1769,6 +1769,12 @@ const server = http.createServer((req, res) => {
   }
 
   /* ── 对局记录（游客也记，方便看自己战绩）── */
+  if (pathname === '/api/plays/summary') {
+    const actor = requireActor(req, res);
+    if (!actor) return;
+    sendJson(res, 200, { ok: true, cases: playSummary(actor.user.id), daily: dailySummary(actor.user.id) });
+    return;
+  }
   if (pathname === '/api/plays') {
     const actor = requireActor(req, res);
     if (!actor) return;
@@ -1905,6 +1911,7 @@ function shutdown(signal) {
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
+
 
 
 

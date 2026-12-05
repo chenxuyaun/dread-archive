@@ -593,6 +593,25 @@ console.log('== 分享链接 ==');
   await waitFor('回到工作台', () => evaluate(`!!document.querySelector("#generate-button")`), 15000);
 }
 
+/* ─────────────────────────────────────── 战绩册 ───────────────────── */
+
+console.log('== 战绩册 ==');
+{
+  await evaluate(`document.querySelector('[data-nav="playbook"]').click()`);
+  await waitFor('战绩册渲染', () => evaluate(`document.body.dataset.currentView === "playbook"`), 10000);
+  const rows = await waitFor(
+    '战绩册有记录',
+    () => evaluate(`(() => {
+      const list = document.querySelectorAll(".playbook-row");
+      if (!list.length) return null;
+      return { count: list.length, first: list[0].querySelector("strong")?.textContent, stats: list[0].querySelector(".playbook-stats")?.textContent };
+    })()`),
+    15000
+  );
+  check('战绩册列出玩过的副本', rows.count >= 1, JSON.stringify(rows));
+  check('行里带通关率与收集', /通关率/.test(rows.stats || "") && /结局/.test(rows.stats || ""), String(rows.stats));
+}
+
 /* ─────────────────────────────────────── 删除云端副本 ─────────────── */
 
 console.log('== 删除云端副本 ==');

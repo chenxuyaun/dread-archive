@@ -1278,6 +1278,69 @@ function bindPlay() {
   };
 }
 
+/* ─────────────────────────────────────────── 战绩册 ─────────────────── */
+
+let playbookData = null;
+
+function playbookView() {
+  const data = playbookData;
+  if (!data) {
+    return `<div class="playbook-shell"><p class="playbook-loading">正在整理你的战绩…</p></div>`;
+  }
+  const cases = data.cases || [];
+  const daily = data.daily || { plays: 0, days: 0 };
+  const rows = cases
+    .map((item) => {
+      const pct = item.endingsTotal ? Math.min(100, Math.round((item.endingsSeen / item.endingsTotal) * 100)) : 0;
+      return `<article class="playbook-row" data-case="${esc(item.caseKey)}">
+        <div class="playbook-main">
+          <strong>${esc(item.title)}</strong>
+          <small>${esc(item.place || "")}${item.place ? " · " : ""}${esc(item.difficulty)} · 最近 ${esc(String(item.lastAt || "").slice(5, 16).replace("T", " "))}</small>
+        </div>
+        <div class="playbook-stats">
+          <span><b>${item.plays}</b> 局</span>
+          <span>通关率 <b>${item.clearRate}%</b></span>
+          <span>结局 <b>${item.endingsSeen}/${item.endingsTotal}</b></span>
+        </div>
+        <div class="playbook-bar" aria-hidden="true"><i style="width:${pct}%"></i></div>
+      </article>`;
+    })
+    .join("");
+
+  return `<div class="playbook-shell">
+    <header class="playbook-head">
+      <div>
+        <p class="eyebrow"><span class="eyebrow-rule"></span>MY RECORDS</p>
+        <h1>战绩册</h1>
+        <p class="page-description">你玩过的副本、各自的通关率和结局收集进度。</p>
+      </div>
+      <div class="playbook-daily">
+        <span class="playbook-daily-label">每日挑战</span>
+        <strong>${daily.days || 0}</strong> 天 · <strong>${daily.plays || 0}</strong> 局
+      </div>
+    </header>
+    ${
+      cases.length
+        ? `<div class="playbook-list">${rows}</div>`
+        : `<div class="playbook-empty">
+        <p>还没有试玩记录。</p>
+        <p class="playbook-empty-hint">打开一份副本点「试玩」，或者去挑战今日副本——这里会自动记下每一局。</p>
+        <button class="button-primary" type="button" data-nav="workbench">去挑一份副本</button>
+      </div>`
+    }
+  </div>`;
+}
+
+async function loadPlaybook() {
+  try {
+    const res = await api("/api/plays/summary");
+    playbookData = res.data?.ok ? res.data : { cases: [], daily: { plays: 0, days: 0 } };
+  } catch {
+    playbookData = { cases: [], daily: { plays: 0, days: 0 } };
+  }
+  if (document.body.dataset.currentView === "playbook") renderView("playbook");
+}
+
 /* ─────────────────────────────────────────── 云端保存与配图 ─────────── */
 
 /** 当前副本在服务端的 key；只有登录并保存过才有 */
@@ -2771,7 +2834,7 @@ function bindAccount() {
   setMode("login");
 }
 
-const viewNames = { workbench: "生成副本", cases: "我的副本", rules: "副本图鉴", guide: "规则设定", account: "我的账号", model: "系统设置" };
+const viewNames = { workbench: "生成副本", cases: "我的副本", rules: "副本图鉴", guide: "规则设定", playbook: "战绩册", account: "我的账号", model: "系统设置" };
 
 function bindWorkbench() {
   const form = document.querySelector("#generator-form");
@@ -3077,6 +3140,7 @@ function renderView(viewName) {
     guide: guideView,
     account: accountView,
     model: modelView,
+    playbook: playbookView,
   };
   const view = views[viewName] || views.workbench;
   root.innerHTML = view();
@@ -3089,6 +3153,7 @@ function renderView(viewName) {
     loadDailyStats();
     loadCaseCollection();
   }
+  if (viewName === "playbook") loadPlaybook();
   crumb.textContent = viewNames[viewName] || viewNames.workbench;
   document.querySelectorAll("[data-nav]").forEach((button) => {
     const active = button.dataset.nav === viewName;
@@ -3192,6 +3257,7 @@ maybeRenderShareView()
   // 把参数从地址栏去掉，避免刷新时重复提示
   window.history.replaceState({}, "", window.location.pathname);
 })();
+
 
 
 

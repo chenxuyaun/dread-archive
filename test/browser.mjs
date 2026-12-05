@@ -565,6 +565,33 @@ console.log('== 每日副本 ==');
   check('退出挑战回到工作台', (await evaluate(`document.body.dataset.currentView`)) === 'workbench');
 }
 
+console.log('== 战绩册（未登录但留有游客记录）==');
+{
+  await evaluate(`document.querySelector('[data-nav="playbook"]').click()`);
+  await waitFor('战绩册渲染', () => evaluate(`document.body.dataset.currentView === "playbook"`), 10000);
+
+  // 游客也有隐藏账号：前面生成并试玩过，所以这里通常已经有记录；
+  // 没有记录时应该给引导，两种状态都算正常。
+  const state = await waitFor(
+    '战绩册有内容',
+    () => evaluate(`(() => {
+      const rows = document.querySelectorAll(".playbook-row");
+      if (rows.length) {
+        return { kind: "rows", count: rows.length, hasRate: /通关率/.test(document.body.innerText) };
+      }
+      const empty = document.querySelector(".playbook-empty");
+      if (empty) return { kind: "empty", hint: /试玩|挑战/.test(empty.innerText) };
+      return null;
+    })()`),
+    15000
+  );
+  check('未登录也能进战绩册', state.kind === 'rows' || state.kind === 'empty', JSON.stringify(state));
+  check('有记录就展示通关率', state.kind !== 'rows' || state.hasRate === true, JSON.stringify(state));
+
+  await evaluate(`document.querySelector('[data-nav="workbench"]').click()`);
+  await sleep(500);
+}
+
 console.log('== 手机布局 ==');
 {
   // 按 iPhone 尺寸模拟，检查横向溢出——这是手机端最常见的破版
@@ -776,5 +803,6 @@ try {
   /* 占用中就算了，临时目录系统会清 */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 

@@ -686,6 +686,66 @@ export function dailyStats(day) {
   };
 }
 
+/* ─────────────────────────────────────────── 战绩册 ─────────────────── */
+
+/**
+ * 我玩过的副本清单。
+ *
+ * 只汇总 "有 case_key" 的对局：每日挑战和本地样例没有实体副本，
+ * 它们在另一个口径里统计。按最近游玩倒序。
+ */
+export function playSummary(userId, limit = 50) {
+  const rows = getDb()
+    .prepare(
+      `SELECT p.case_key AS caseKey,
+              COUNT(*) AS plays,
+              COUNT(DISTINCT p.ending_title) AS endingsSeen,
+              SUM(CASE WHEN p.ending_kind IN ('best','normal') THEN 1 ELSE 0 END) AS clears,
+              MAX(p.created_at) AS lastAt,
+              c.record AS record
+         FROM plays p
+         JOIN cases c ON c.case_key = p.case_key
+        WHERE p.user_id = ? AND p.case_key IS NOT NULL
+        GROUP BY p.case_key
+        ORDER BY lastAt DESC
+        LIMIT ?`
+    )
+    .all(userId, limit);
+
+  return rows.map((row) => {
+    let record = {};
+    try {
+      record = JSON.parse(row.record);
+    } catch {
+      record = {};
+    }
+    return {
+      caseKey: row.caseKey,
+      title: record.title || "未命名副本",
+      difficulty: record.difficulty || "微恐",
+      place: record.place || "",
+      endingsTotal: Array.isArray(record.endings) ? record.endings.length : 0,
+      endingsSeen: row.endingsSeen || 0,
+      plays: row.plays || 0,
+      clearRate: row.plays ? Math.round(((row.clears || 0) / row.plays) * 100) : 0,
+      lastAt: row.lastAt,
+    };
+  });
+}
+
+/** 每日挑战的累计（给自己看的"我参与了多少天"） */
+export function dailySummary(userId) {
+  const row = getDb()
+    .prepare(
+      `SELECT COUNT(*) AS plays,
+              COUNT(DISTINCT challenge_day) AS days,
+              MAX(challenge_day) AS lastDay
+         FROM plays WHERE user_id = ? AND challenge_day IS NOT NULL`
+    )
+    .get(userId);
+  return { plays: row.plays || 0, days: row.days || 0, lastDay: row.lastDay || null };
+}
+
 /* ─────────────────────────────────────────── 游客清理 ───────────────── */
 
 /**
