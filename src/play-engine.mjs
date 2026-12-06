@@ -358,6 +358,53 @@ export function nextRuleFor(run) {
     knowable: run.clue >= RESOURCE_DEFAULTS.clueForRuleCheck,
   };
 }
+/**
+ * 把这一局的行为，和某条结局的「达成条件」对一下，看匹配上几条。
+ *
+ * `endings[].condition` 以前只在结算屏被念一遍，玩家玩不到它。
+ * 现在用它来挑选落点——条件是中文自然语言，没法精确求值，
+ * 所以只做**关键词信号**的匹配：条件里提到的东西，这一局有没有真的做到。
+ *
+ * 匹配不到就是 0 分，绝不为了凑数而给分——匹配不上时走原来的档位逻辑。
+ */
+export function endingMatchScore(ending, run) {
+  const text = String(ending?.condition || '');
+  if (!text) return 0;
+
+  const rules = Array.isArray(run.record?.rules) ? run.record.rules : [];
+  const signals = {
+    rule: (run.ruleCursor || 0) >= Math.max(2, Math.min(2, rules.length)),
+    clueHigh: (run.clue || 0) >= RESOURCE_DEFAULTS.clueForBest,
+    clueMid: (run.clue || 0) >= RESOURCE_DEFAULTS.clueForRuleCheck,
+    bold: (run.stance || 0) <= -1 || (run.cost || 0) >= 2,
+    steady: (run.stance || 0) >= 1 && (run.cost || 0) === 0,
+    sawItems: (run.items || []).length > 0,
+  };
+
+  const keywords = [
+    [/照做|守规矩|按规则|规矩/, signals.rule],
+    [/看清|观察|线索/, signals.clueHigh],
+    [/冒进|强闯|冒险|押上|闯过/, signals.bold],
+    [/稳妥|谨慎/, signals.steady],
+    [/道具|残片|随身/, signals.sawItems],
+  ];
+
+  // 条件里可能是否定句（"没有看清规则就离开"）。只判关键词本身会反着匹配上，
+  // 所以先看关键词前面有没有"没/不/未"，有就要求这个信号是**不成立**才给分。
+  const negatedBefore = (text, pattern) => {
+    const m = pattern.exec(text);
+    if (!m) return false;
+    const prefix = text.slice(Math.max(0, m.index - 4), m.index);
+    return /没|不|未/.test(prefix);
+  };
+
+  return keywords.reduce((score, [pattern, hit]) => {
+    const neg = negatedBefore(text, pattern);
+    if (!pattern.test(text)) return score;
+    return score + (neg ? (!hit ? 1 : 0) : (hit ? 1 : 0));
+  }, 0);
+}
+
 /** 结算：把结局对到 record.endings 上 */
 function finish(run, reason) {
   const endings = Array.isArray(run.record?.endings) ? run.record.endings : [];
@@ -378,6 +425,23 @@ function finish(run, reason) {
   if (kind === 'best') index = 0;
   else if (kind === 'normal') index = stance >= 0 ? 0 : Math.max(0, endings.length - 1);
   else index = Math.max(0, endings.length - 1);
+
+  /**
+   * 「勉强离开」这一档本来只看倾向，现在先试着用达成条件来挑：
+   * 如果某个结局的条件和你这一局的行为对上了，就落到那个结局上。
+   * 其他档位不动——最好/最坏/失败都是明确的档，不该被关键词改写。
+   */
+  let matchedEnding = null;
+  if (kind === 'normal' && endings.length > 2) {
+    const scored = endings
+      .map((item, at) => ({ item, at, score: endingMatchScore(item, run) }))
+      .filter((entry) => entry.score > 0);
+    if (scored.length) {
+      scored.sort((a, b) => b.score - a.score || (stance >= 0 ? a.at - b.at : b.at - a.at));
+      matchedEnding = scored[0];
+      index = scored[0].at;
+    }
+  }
 
   const ending = endings[index] || null;
 
@@ -402,6 +466,14 @@ function finish(run, reason) {
           stance > 0 ? `谨慎 +${stance}` : stance < 0 ? `冒进 ${stance}` : '中立'
         }）`,
       },
+      ...(matchedEnding
+        ? [
+            {
+              kind: 'match',
+              text: `你走到了「${matchedEnding.item.title}」——这一路的做法对上了它的条件：${matchedEnding.item.condition}`,
+            },
+          ]
+        : []),
       ...(sideEffectFor(run.cost || 0)
         ? [{ kind: 'cost', text: `代价 ${run.cost}：${sideEffectFor(run.cost || 0).text}` }]
         : []),
@@ -459,6 +531,8 @@ export function referenceRun(record) {
   }
   return run;
 }
+
+
 
 
 

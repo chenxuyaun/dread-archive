@@ -2301,3 +2301,23 @@ body[data-share-mode="true"] .preview-panel {
   background: rgba(14,22,18,.45);
   color: #9db3a4; font: 11.5px/1.6 var(--serif);
 }
+
+/* 试玩：结局条件面板 */
+.play-endings {
+  margin: 10px 0 0; padding: 10px 14px;
+  border: 1px solid rgba(96,120,130,.3);
+  background: rgba(14,20,22,.45);
+}
+.play-endings-label {
+  margin: 0 0 8px;
+  color: #8fa6ad; font: 10px var(--mono); letter-spacing: .08em;
+}
+.play-endings ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
+.play-endings li { display: flex; align-items: baseline; gap: 7px; font-size: 0; }
+.play-ending-no {
+  flex: none; width: 15px; height: 15px; border-radius: 3px;
+  background: rgba(120,150,160,.18); color: #93a8af;
+  font: 9.5px var(--mono); text-align: center; line-height: 15px;
+}
+.play-endings strong { color: #c8d4da; font: 11.5px var(--serif); font-weight: 500; }
+.play-endings small { color: #7f9098; font: 10.5px var(--serif); }

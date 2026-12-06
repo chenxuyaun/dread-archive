@@ -500,6 +500,9 @@ console.log('== 试玩：有状态、有资源、会失败 ==');
   check('试玩界面给出下一条规矩', ruleLine !== null, '没有 .play-rule-line');
   const targetLine = await evaluate(`document.querySelector('.play-target')?.textContent || ''`);
   check('试玩时有本局目标', targetLine.length > 0, String(targetLine));
+  const endingPanel = await evaluate(`document.querySelector('.play-endings')?.textContent || ''`);
+  check('试玩时列出结局条件', endingPanel.length > 0, '没有 .play-endings');
+  check('结局条件带标题', (endingPanel.match(/结局走向/) || []).length === 1, String(endingPanel).slice(0, 40));
   check('规矩带已照做计数', /\d+\/\d+/.test(ruleLine?.count || ''), ruleLine?.count || '');
   check('线索不够时标注会被反噬', ruleLine === null || ruleLine.text.includes('反噬'), ruleLine?.text || '');
 
@@ -1184,6 +1187,7 @@ try {
   /* 占用中就算了，临时目录系统会清 */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 
 

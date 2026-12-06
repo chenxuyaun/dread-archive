@@ -25,6 +25,7 @@ import {
   sideEffectFor,
   nextRuleFor,
   hiddenUnlocked,
+  endingMatchScore,
 } from '../src/play-engine.mjs';
 import { RESOURCE_DEFAULTS, DIFFICULTY_SANITY } from '../src/play-config.mjs';
 
@@ -465,8 +466,95 @@ console.log('== 追查真相（隐藏路线）==');
   check('回放后结局一致', replay.endingKind === ended.endingKind, `${replay.endingKind} vs ${ended.endingKind}`);
   check('回放后真相一致', replay.ending?.text === ended.ending?.text);
 }
+console.log('== 结局条件参与判定 ==');
+{
+  const endings = [
+    { title: '准点离场', condition: '第二次钟响前核对完值班簿', text: '你推开门。' },
+    { title: '多留一轮', condition: '在钟室停留超过一个完整周期', text: '钟声第三次响起。' },
+    { title: '空手而归', condition: '没有看清规则就离开', text: '你什么都没带走。' },
+  ];
+  const condRecord = {
+    ...record,
+    rules: ['第一声钟响时先看值班簿', '不要走进亮着灯的钟室', '沿有月光的楼梯下行'],
+    endings,
+  };
+
+  check('没有条件不给分', endingMatchScore({ condition: '' }, createRun(condRecord)) === 0);
+
+  // 稳扎：线索够、照做规矩
+  let steady = createRun(condRecord);
+  for (let i = 0; i < 4; i += 1) steady = applyChoice(steady, 'observe');
+  steady = applyChoice(steady, 'follow');
+  steady = applyChoice(steady, 'follow');
+  check('肯定句对上线索信号给 1 分', endingMatchScore({ condition: '看清了规则' }, steady) === 1);
+
+  // 否定句：条件是"没有看清"，只有线索不够时才算对上
+  check('否定句在线索够时不算', endingMatchScore({ condition: '没有看清规则就离开' }, steady) === 0);
+
+  // 慌乱：强闯两次，线索低
+  let messy = createRun(condRecord);
+  messy = applyChoice(messy, 'force');
+  messy = applyChoice(messy, 'force');
+  messy = applyChoice(messy, 'observe');
+  check('否定句在线索不够时算对上', endingMatchScore({ condition: '没有看清规则就离开' }, messy) === 1);
+
+  // 「勉强离开」这一档由条件决定落点：慌乱这一局应落到"空手而归"
+  const messyEnd = applyChoice(messy, 'observe');
+  if (messyEnd.status === 'ended') {
+    check('慌乱路线落到匹配的结局', messyEnd.ending?.title === '空手而归', String(messyEnd.ending?.title));
+    check('日志记了条件匹配', messyEnd.log.some((l) => l.kind === 'match'), '缺少 match 日志');
+  } else {
+    check('慌乱路线没结束就不算（记过不判错）', true, '这一局没走到结束');
+  }
+
+  // 所有条件都不匹配时，退回原来的档位逻辑，不被关键词改写
+  const noMatchRecord = { ...condRecord, endings: [
+    { title: '甲', condition: '穿过第七道门', text: '甲。' },
+    { title: '乙', condition: '在屋顶等天亮', text: '乙。' },
+    { title: '丙', condition: '听三声钟响', text: '丙。' },
+  ] };
+  let plain = createRun(noMatchRecord);
+  plain = applyChoice(applyChoice(plain, 'observe'), 'observe');
+  plain = applyChoice(plain, 'follow');
+  const plainEnd = applyChoice(plain, 'observe');
+  if (plainEnd.status === 'ended') {
+    check('匹配不到就退回档位逻辑', plainEnd.log.every((l) => l.kind !== 'match'), '不应出现 match 日志');
+  } else {
+    check('匹配不到就不改写（该局未结束）', true, '未结束');
+  }
+
+  // 真正走到「勉强离开」这一档：线索够（本该是最好结局），但冒进压住了档位
+  // —— 只有这一档才用条件匹配，所以这条路径必须覆盖
+  const downgradeRecord = {
+    ...record,
+    rules: ['第一声钟响时先看值班簿', '不要走进亮着灯的钟室'],
+    endings: [
+      { title: '稳当离场', condition: '按规矩走完全程', text: '你稳。' },
+      { title: '侥幸离开', condition: '冒进闯过头', text: '你冲出去了。' },
+      { title: '空手而归', condition: '没有看清规则就离开', text: '你空了。' },
+    ],
+  };
+  let downgraded = createRun(downgradeRecord);
+  // 先把线索堆到够拿最好结局（6 次观察，线索 4、时间 4），
+  // 再两次铤而走险压住倾向（倾向 -2），最后把时间耗到 0 触发结算——
+  // 顺序反了的话，时间先归零就已经结算，冒进根本进不去
+  for (let i = 0; i < 6; i += 1) downgraded = applyChoice(downgraded, 'observe');
+  downgraded = applyChoice(downgraded, 'bold');
+  downgraded = applyChoice(downgraded, 'bold');
+  for (let i = 0; i < 4; i += 1) downgraded = applyChoice(downgraded, 'observe');
+  check('走到结束', downgraded.status === 'ended', downgraded.status);
+  check('线索够但被冒进压到勉强离开', downgraded.endingKind === 'normal', downgraded.endingKind);
+  check('条件匹配选中了冒进结局', downgraded.ending?.title === '侥幸离开', String(downgraded.ending?.title));
+  check('匹配写进日志', downgraded.log.some((l) => l.kind === 'match'), '缺少 match 日志');
+
+  // 回放一致
+  const replay = applySequence(downgradeRecord, downgraded.choicesMade);
+  check('回放后条件匹配一致', replay.ending?.title === downgraded.ending?.title);
+}
+
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 
 

@@ -1617,6 +1617,21 @@ function playView() {
     }
 
     ${
+      (run.record?.endings || []).length > 1
+        ? `<section class="play-endings" aria-label="结局条件">
+      <p class="play-endings-label">结局走向 · 对照着做</p>
+      <ul>
+        ${(run.record.endings || [])
+          .map(
+            (item, i) => `<li><span class="play-ending-no">${i + 1}</span><strong>${esc(item.title)}</strong><small>${esc(item.condition || "没有特定条件")}</small></li>`
+          )
+          .join("")}
+      </ul>
+    </section>`
+        : ""
+    }
+
+    ${
       (run.record?.rules || []).length
         ? `<p class="play-rule-line">下一条规矩${
             playEngine.nextRuleFor(run).knowable
