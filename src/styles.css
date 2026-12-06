@@ -2268,3 +2268,18 @@ body[data-share-mode="true"] .preview-panel {
 }
 .play-side-effect span svg { width: 11px; height: 11px; }
 .play-side-effect[data-level="heavy"] { border-left-color: #b45a4a; background: rgba(52,20,16,.5); color: #dda79b; }
+
+/* 试玩：下一条要照做的规矩 */
+.play-rule-line {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  margin: 10px 0 0; padding: 7px 12px;
+  border: 1px solid rgba(96,120,130,.28);
+  background: rgba(14,20,22,.45);
+  color: #9fb0b8; font: 11.5px/1.6 var(--serif);
+}
+.play-rule-line strong { color: #cfd9dc; font-weight: 500; }
+.play-rule-line .play-rule-count {
+  margin-left: auto; color: #6d8187; font: 9.5px var(--mono);
+}
+.play-rule-line[data-knowable="false"] { border-color: rgba(150,110,60,.45); }
+

@@ -476,6 +476,15 @@ console.log('== 试玩：有状态、有资源、会失败 ==');
   check('给出了三个行动', initial.choices === 3, String(initial.choices));
   check('有当前场面', Boolean(initial.scene), String(initial.scene));
 
+  // 副本自己的规则要显示成"下一条要照做的规矩"，玩家才有具体目标
+  const ruleLine = await evaluate(`(() => {
+    const el = document.querySelector('.play-rule-line');
+    return el ? { text: el.textContent, count: el.querySelector('.play-rule-count')?.textContent || '' } : null;
+  })()`);
+  check('试玩界面给出下一条规矩', ruleLine !== null, '没有 .play-rule-line');
+  check('规矩带已照做计数', /\d+\/\d+/.test(ruleLine?.count || ''), ruleLine?.count || '');
+  check('线索不够时标注会被反噬', ruleLine === null || ruleLine.text.includes('反噬'), ruleLine?.text || '');
+
   // 开局是抉择回合：给的应该是方向性选项，而不是常规三种
   const openingChoices = await evaluate(
     `Array.from(document.querySelectorAll("[data-play-choice]")).map((el) => el.dataset.playChoice)`

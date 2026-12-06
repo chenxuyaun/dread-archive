@@ -23,6 +23,7 @@ import {
   applySequence,
   replayToStep,
   sideEffectFor,
+  nextRuleFor,
 } from '../src/play-engine.mjs';
 import { RESOURCE_DEFAULTS, DIFFICULTY_SANITY } from '../src/play-config.mjs';
 
@@ -376,7 +377,50 @@ console.log('== 抉择的代价 ==');
   check('回放后副作用一致', JSON.stringify(replay.sideEffect) === JSON.stringify(doomed.sideEffect));
 }
 
+console.log('== 副本自己的规则参与玩法 ==');
+{
+  const ruleRecord = {
+    ...record,
+    rules: ['第一声钟响时先看值班簿', '不要走进亮着灯的钟室', '沿有月光的楼梯下行'],
+  };
+  check('开局就给出第一条规矩', nextRuleFor(createRun(ruleRecord)).rule === '第一声钟响时先看值班簿');
+  check('开局线索不够，标为照做会被反噬', nextRuleFor(createRun(ruleRecord)).knowable === false);
+
+  // 线索不够时照做：不推进，也不写规则名
+  let low = applyChoice(createRun(ruleRecord), 'follow');
+  check('线索不够时照做不推进', low.ruleCursor === 0, String(low.ruleCursor));
+  check('线索不够时日志不带规则名', !low.log.some((l) => l.text.includes('值班簿')));
+
+  // 观察到线索够，再照做：日志里出现这条规则，游标推进
+  let run = applyChoice(applyChoice(createRun(ruleRecord), 'observe'), 'observe');
+  check('线索够后照做可进行', nextRuleFor(run).knowable === true);
+  run = applyChoice(run, 'follow');
+  check('照做后游标推进到 1', run.ruleCursor === 1, String(run.ruleCursor));
+  check('日志里出现具体规则', run.log.some((l) => l.text.includes('值班簿')), '规则没出现在日志');
+  check('日志记了已照做数量', run.log.some((l) => l.text.includes('已照做 1/3')));
+  check('下一条规矩跟着前进', nextRuleFor(run).rule === '不要走进亮着灯的钟室');
+
+  // 全部照做后不再给规矩
+  let done = applyChoice(applyChoice(applyChoice(createRun(ruleRecord), 'observe'), 'observe'), 'follow');
+  done = applyChoice(done, 'follow');
+  done = applyChoice(done, 'follow');
+  check('三条规矩都能照做', done.ruleCursor === 3, String(done.ruleCursor));
+  check('全部照做后不给规矩', nextRuleFor(done).rule === null);
+
+  // 没有规则的副本：给空结果，不影响守规矩的原有行为
+  const noRules = applyChoice(applyChoice(createRun(record), 'observe'), 'observe');
+  check('无规则时不给规矩', nextRuleFor(noRules).rule === null && nextRuleFor(noRules).total === 0);
+  const followed = applyChoice(noRules, 'follow');
+  check('无规则时照做不加不减理智', followed.sanity === noRules.sanity, `${noRules.sanity} → ${followed.sanity}`);
+  check('无规则时日志走通用表述', followed.log.some((l) => l.text.includes('按规则行事')), '没有通用表述');
+
+  // 回放一致
+  const replay = applySequence(ruleRecord, done.choicesMade);
+  check('回放后规矩游标一致', replay.ruleCursor === done.ruleCursor, `${replay.ruleCursor} vs ${done.ruleCursor}`);
+}
+
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 

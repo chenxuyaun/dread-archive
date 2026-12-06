@@ -1588,6 +1588,18 @@ function playView() {
     </section>
 
     ${
+      (run.record?.rules || []).length
+        ? `<p class="play-rule-line">下一条规矩${
+            playEngine.nextRuleFor(run).knowable
+              ? ""
+              : "（线索还不够，照做会被反噬）"
+          }：<strong>${esc(playEngine.nextRuleFor(run).rule || "")}</strong>
+            <span class="play-rule-count">${playEngine.nextRuleFor(run).done}/${playEngine.nextRuleFor(run).total}</span>
+          </p>`
+        : ""
+    }
+
+    ${
       run.items?.length
         ? `<section class="play-inventory" aria-label="随身物品">
       <p class="play-inventory-label">${icon("seed")}随身物品 <span>${run.items.length} 件</span></p>

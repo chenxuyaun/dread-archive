@@ -103,6 +103,8 @@ export function createRun(record, options = {}) {
     items: [],
     // 抉择的代价累积：冒进和强闯都会加代价，最后落成一条副作用
     cost: 0,
+    // 照做过几条规矩：每次成功的"守规矩"吃掉一条，从记录的规则里按顺序取
+    ruleCursor: 0,
   };
   run.log.push({ kind: 'start', text: `你踏进「${record?.title || '副本'}」。理智 ${startSanity}，时间 ${run.time}。` });
   return run;
@@ -200,9 +202,21 @@ export function applyChoice(run, actionId) {
       });
     }
   } else if (actionId === 'follow') {
+    // 守规矩真正的收益，是照做这条副本自己的规则。
+    // 规则文本来自 record.rules，所以不同副本的手感真的不一样，而不是只换个标题。
+    const rules = Array.isArray(run.record?.rules) ? run.record.rules : [];
+    const ruleIndex = Math.min(next.ruleCursor || 0, rules.length - 1);
+    const rule = rules.length ? rules[ruleIndex] : null;
     if (run.clue >= RESOURCE_DEFAULTS.clueForRuleCheck) {
       next.sanity = clamp(next.sanity + 1, 0, next.sanityMax);
-      next.log.push({ kind: 'good', text: `你按规则行事，确认了自己的判断。（理智 ${next.sanity}）` });
+      // 只算成功的一次：线索不够时照做的不算数，规矩不能白吃
+      next.ruleCursor = Math.min(rules.length, (run.ruleCursor || 0) + 1);
+      next.log.push({
+        kind: 'good',
+        text: rule
+          ? `你照着「${rule}」做，判断稳得住。（理智 ${next.sanity}，已照做 ${Math.min(next.ruleCursor || 0, rules.length)}/${rules.length} 条）`
+          : `你按规则行事，确认了自己的判断。（理智 ${next.sanity}）`,
+      });
     } else {
       next.sanity = clamp(next.sanity - 1, 0, next.sanityMax);
       next.log.push({ kind: 'bad', text: `规则你记不全，只能照着猜。（理智 ${next.sanity}）` });
@@ -277,6 +291,24 @@ export function sideEffectFor(cost = 0) {
   return { level: 'heavy', text: '代价沉重：有些东西被留在了里面，再也找不回来。' };
 }
 
+/**
+ * 下一条还没照做的规矩。
+ *
+ * 给 UI 用：玩家看到"该照哪条做"，"守规矩"才不是一句空话，
+ * 而是有具体目标可以对着做的一步。线索不够时标出来，避免照做后反而被罚。
+ */
+export function nextRuleFor(run) {
+  const rules = Array.isArray(run?.record?.rules) ? run.record.rules : [];
+  if (!rules.length) return { done: 0, total: 0, rule: null, knowable: false };
+  const done = Math.min(run.ruleCursor || 0, rules.length);
+  if (done >= rules.length) return { done, total: rules.length, rule: null, knowable: false };
+  return {
+    done,
+    total: rules.length,
+    rule: rules[done],
+    knowable: run.clue >= RESOURCE_DEFAULTS.clueForRuleCheck,
+  };
+}
 /** 结算：把结局对到 record.endings 上 */
 function finish(run, reason) {
   const endings = Array.isArray(run.record?.endings) ? run.record.endings : [];
@@ -378,6 +410,7 @@ export function referenceRun(record) {
   }
   return run;
 }
+
 
 
 
