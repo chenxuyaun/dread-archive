@@ -15,7 +15,7 @@
     "test:browser": "node test/browser.mjs",
     "test:browser:auth": "node test/browser-auth.mjs",
     "test:graceful": "node test/graceful.mjs",
-    "test:all": "node test/selftest.mjs && node test/auth.mjs && node test/integration.mjs && node test/stream.mjs && node test/image-retry.mjs && node test/usage.mjs && node test/backup.mjs && node test/share.mjs && node test/password.mjs && node test/cases-edit.mjs && node test/play.mjs && node test/plays.mjs && node test/concurrency.mjs && node test/browser.mjs && node test/browser-auth.mjs && node test/graceful.mjs",
+    "test:all": "node test/selftest.mjs && node test/auth.mjs && node test/integration.mjs && node test/stream.mjs && node test/image-retry.mjs && node test/usage.mjs && node test/backup.mjs && node test/share.mjs && node test/password.mjs && node test/cases-edit.mjs && node test/play.mjs && node test/plays.mjs && node test/concurrency.mjs && node test/multi-instance.mjs && node test/browser.mjs && node test/browser-auth.mjs && node test/graceful.mjs",
     "deploy": "node tools/deploy.mjs",
     "test:stream": "node test/stream.mjs",
     "test:image": "node test/image-retry.mjs",
@@ -32,4 +32,5 @@
     "test:plays": "node test/plays.mjs"
   }
 }
+
 

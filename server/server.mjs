@@ -1586,7 +1586,7 @@ function shareRateAllow(ip) {
 }
 
 /** 分享必须是登录用户：游客 7 天后会被清理，链接会莫名其妙失效 */
-function handleShareCreate(req, res, user, caseKey) {
+async function handleShareCreate(req, res, user, caseKey) {
   if (!sameOriginOk(req)) {
     sendJson(res, 403, { ok: false, kind: 'forbidden' });
     return;
@@ -1601,12 +1601,34 @@ function handleShareCreate(req, res, user, caseKey) {
     return;
   }
 
-  let share = findActiveShare(caseKey);
+  /**
+   * 有效期：请求里给 days（0 = 永久），没给就按 30 天。
+   * 默认不给永久，是因为分享链接一旦泄露，作者多半不会记得回来撤销。
+   */
+  let days = 30;
+  // 只在实际带了请求体时才解析：POST 不带 body 时 Content-Length 是 "0"，
+  // 直接解析会得到"不是合法 JSON"，把合法的无参分享挡掉
+  if (Number(req.headers['content-length'] || 0) > 0) {
+    const body = await readJsonBody(req, res);
+    if (body === undefined) return;
+    if (body?.days !== undefined) days = Math.max(0, Math.min(365, Math.trunc(Number(body.days)) || 0));
+  }
+
+  const existing = findActiveShare(caseKey);
+  let share = existing;
   if (!share) {
-    share = createShare({ token: base64url(randomBytes(32)), caseKey, userId: user.id });
+    share = createShare({ token: base64url(randomBytes(32)), caseKey, userId: user.id, days });
     console.log(`[dread] 创建分享 user=${user.username} key=${caseKey} token=${share.token.slice(0, 8)}…`);
   }
-  sendJson(res, 200, { ok: true, token: share.token, path: `/s/${share.token}`, views: share.views });
+  sendJson(res, 200, {
+    ok: true,
+    token: share.token,
+    path: `/s/${share.token}`,
+    views: share.views,
+    // 已有分享时沿用旧的，expiresAt 可能和这次请求的 days 不一致，前端要如实显示
+    expiresAt: share.expiresAt || null,
+    reused: Boolean(existing),
+  });
 }
 
 function handleShareRevoke(req, res, user, caseKey) {
@@ -2057,7 +2079,7 @@ async function route(req, res) {
     if (!actor) return;
     const caseKey = decodeURIComponent(pathname.slice('/api/cases/'.length, -'/share'.length));
     if (req.method === 'POST') {
-      handleShareCreate(req, res, actor.user, caseKey);
+      handleShareCreate(req, res, actor.user, caseKey).catch((err) => fail(res, err));
       return;
     }
     if (req.method === 'DELETE') {
@@ -2322,6 +2344,9 @@ function shutdown(signal) {
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
+
+
+
 
 
 

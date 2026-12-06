@@ -462,12 +462,19 @@ async function shareCurrentCase() {
     }
   }
   try {
-    const res = await api(`/api/cases/${encodeURIComponent(currentCaseKey)}/share`, { method: "POST" });
+    const days = Number(document.querySelector("#share-days")?.value ?? 30);
+    const res = await api(`/api/cases/${encodeURIComponent(currentCaseKey)}/share`, { method: "POST", body: { days } });
     if (!res.data?.ok) {
       showToast(res.data?.message || "分享失败。");
       return;
     }
     const url = `${location.origin}${res.data.path}`;
+    // 已有链接会被沿用，未必是这次选的天数——如实告诉用户
+    const exp = res.data.expiresAt ? new Date(res.data.expiresAt) : null;
+    const expText = exp
+      ? `${exp.getFullYear()}-${String(exp.getMonth() + 1).padStart(2, "0")}-${String(exp.getDate()).padStart(2, "0")} 到期`
+      : "永久有效";
+    if (res.data.reused) showToast(`这个副本已有分享链接，沿用原链接（${expText}）。`);
     showShareBar(url);
     try {
       await navigator.clipboard.writeText(url);
@@ -3030,6 +3037,14 @@ function previewMarkup(record = currentRecord, options = {}) {
       <div id="case-choices">${choicesMarkup(record.keyChoices)}</div>
       <div class="share-bar" id="share-bar" hidden>
         <input class="control" id="share-link" readonly aria-label="分享链接" />
+        <label class="share-days">有效期
+          <select id="share-days">
+            <option value="7">7 天</option>
+            <option value="30" selected>30 天</option>
+            <option value="90">90 天</option>
+            <option value="0">永久</option>
+          </select>
+        </label>
         <button class="plain-button" type="button" data-action="copy-share">${icon("copy")}复制</button>
         <button class="plain-button" type="button" data-action="revoke-share">取消分享</button>
       </div>
@@ -4139,6 +4154,7 @@ maybeRenderShareView()
   // 把参数从地址栏去掉，避免刷新时重复提示
   window.history.replaceState({}, "", window.location.pathname);
 })();
+
 
 
 

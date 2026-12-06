@@ -98,6 +98,7 @@ CREATE TABLE IF NOT EXISTS shares (
   user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   created_at TEXT NOT NULL,
   revoked_at TEXT,
+  expires_at TEXT,                       -- 为空表示永久有效
   views      INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_shares_case ON shares(case_key);
@@ -172,6 +173,8 @@ function migrate(d) {
    * 名字是根的属性，查的时候沿 parent 找到根取一次就行。
    */
   ensureColumn(d, 'cases', 'series_name', 'TEXT');
+  // 分享链接有效期：老数据为空 = 永久，行为不变
+  ensureColumn(d, 'shares', 'expires_at', 'TEXT');
   // 索引必须等列补好再建：老库上先建索引会报 "no such column"
   d.exec('CREATE INDEX IF NOT EXISTS idx_plays_day ON plays(challenge_day, created_at DESC)');
   d.exec('CREATE INDEX IF NOT EXISTS idx_cases_parent ON cases(parent_key)');
@@ -809,17 +812,36 @@ export function purgeUsageForActor(actor) {
 
 /** 取该副本当前有效的分享（没有就返回 null） */
 export function findActiveShare(caseKey) {
-  return (
+  const row =
     getDb()
-      .prepare('SELECT * FROM shares WHERE case_key = ? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1')
-      .get(caseKey) || null
-  );
+      .prepare(
+        'SELECT * FROM shares WHERE case_key = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at DESC LIMIT 1'
+      )
+      .get(caseKey, nowIso()) || null;
+  if (!row) return null;
+  // 显式映射：前端和路由拿到的字段名要稳定，不能跟着数据库列名走
+  return {
+    token: row.token,
+    caseKey: row.case_key,
+    userId: row.user_id,
+    createdAt: row.created_at,
+    revokedAt: row.revoked_at || null,
+    expiresAt: row.expires_at || null,
+    views: row.views,
+  };
 }
 
-export function createShare({ token, caseKey, userId }) {
+/**
+ * 建分享链接。
+ *
+ * days = 0 / 不传 → 永久有效（expires_at 为空），老数据行为不变。
+ * 有效天数走 UTC 时间戳，比较时也按 UTC，避免跨时区算错一天。
+ */
+export function createShare({ token, caseKey, userId, days = 0 }) {
+  const expiresAt = Number(days) > 0 ? new Date(Date.now() + Number(days) * 24 * 3600 * 1000).toISOString() : null;
   getDb()
-    .prepare('INSERT INTO shares (token, case_key, user_id, created_at) VALUES (?, ?, ?, ?)')
-    .run(token, caseKey, userId, nowIso());
+    .prepare('INSERT INTO shares (token, case_key, user_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?)')
+    .run(token, caseKey, userId, nowIso(), expiresAt);
   return findActiveShare(caseKey);
 }
 
@@ -838,7 +860,7 @@ export function revokeShares(caseKey, userId) {
 export function findSharePayload(token) {
   const row = getDb()
     .prepare(
-      `SELECT s.token, s.case_key, s.views, s.created_at AS shared_at,
+      `SELECT s.token, s.case_key, s.views, s.created_at AS shared_at, s.expires_at,
               c.record, u.username, u.display_name
          FROM shares s
          JOIN cases c ON c.case_key = s.case_key
@@ -847,11 +869,15 @@ export function findSharePayload(token) {
     )
     .get(token);
   if (!row) return null;
+  // 过期按"不存在"处理：调用方只需要知道这个链接现在不能用。
+  // 具体是撤销还是过期，对访问者没有区别，也不该泄露"曾经存在"。
+  if (row.expires_at && row.expires_at <= nowIso()) return null;
   return {
     token: row.token,
     caseKey: row.case_key,
     views: row.views,
     sharedAt: row.shared_at,
+    expiresAt: row.expires_at || null,
     record: JSON.parse(row.record),
     ownerName: row.display_name || row.username,
   };
@@ -1335,6 +1361,8 @@ export function purgeGuestAccounts(beforeIso) {
   }
   return { rows, files };
 }
+
+
 
 
 

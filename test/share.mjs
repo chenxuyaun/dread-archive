@@ -163,6 +163,13 @@ console.log('== 创建分享 ==');
 
   const again = await owner(`/api/cases/${caseKey}/share`, { method: 'POST' });
   check('重复分享复用同一 token', again.json?.token === token, String(again.json?.token));
+  check('返回有效期字段', 'expiresAt' in (res.json || {}), JSON.stringify(res.json).slice(0, 100));
+  check('默认 30 天有效期', Boolean(res.json?.expiresAt), String(res.json?.expiresAt));
+  check('第二次标记为复用', again.json?.reused === true, String(again.json?.reused));
+
+  // 有效期是 30 天上下（不能差出一天）
+  const days = (Date.parse(res.json.expiresAt) - Date.now()) / 86400000;
+  check('有效期约 30 天', days > 29 && days < 30.1, String(days));
 }
 
 console.log('== 公开读取（不带任何 cookie）==');

@@ -2283,3 +2283,13 @@ body[data-share-mode="true"] .preview-panel {
 }
 .play-rule-line[data-knowable="false"] { border-color: rgba(150,110,60,.45); }
 
+
+/* 分享：有效期选择 */
+.share-days {
+  display: inline-flex; align-items: center; gap: 5px;
+  color: #9a8b88; font: 10px var(--mono); letter-spacing: .06em;
+}
+.share-days select {
+  padding: 4px 6px; border: 1px solid rgba(118,57,62,.45);
+  background: rgba(18,14,17,.8); color: #c7bebc; font: 11px var(--serif);
+}
