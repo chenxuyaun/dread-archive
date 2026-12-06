@@ -1527,7 +1527,7 @@ function handlePlayHotkey(event) {
   if (tag === "input" || tag === "textarea" || event.target?.isContentEditable) return;
 
   // 有道具时会多出第 4 个选项
-  const index = ["1", "2", "3", "4"].indexOf(event.key);
+  const index = ["1", "2", "3", "4", "5"].indexOf(event.key);
   if (index < 0) return;
   const buttons = document.querySelectorAll("[data-play-choice]");
   if (!buttons[index]) return;
@@ -1648,7 +1648,7 @@ function playView() {
       ${enc.hint ? `<p class="play-scene-hint">${esc(enc.hint)}</p>` : ""}
     </section>
     <section class="play-choices" aria-label="行动">
-      <p class="play-hint">按 1 / 2 / 3 / 4 可以直接选</p>
+      <p class="play-hint">按 1 – ${options.length} 可以直接选</p>
       ${options
         .map(
           (option) => `<button class="play-choice" type="button" data-play-choice="${esc(option.id)}">
@@ -4176,6 +4176,7 @@ maybeRenderShareView()
   // 把参数从地址栏去掉，避免刷新时重复提示
   window.history.replaceState({}, "", window.location.pathname);
 })();
+
 
 
 

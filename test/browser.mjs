@@ -489,6 +489,8 @@ console.log('== 试玩：有状态、有资源、会失败 ==');
   check('三条资源都在', JSON.stringify(initial.labels) === JSON.stringify(['理智', '时间', '线索']), JSON.stringify(initial.labels));
   check('给出了三个行动', initial.choices === 3, String(initial.choices));
   check('有当前场面', Boolean(initial.scene), String(initial.scene));
+  const hintText = await evaluate(`document.querySelector('.play-hint')?.textContent || ''`);
+  check('快捷键提示跟着选项数走', hintText.includes(String(initial.choices)), `${hintText} vs ${initial.choices}`);
 
   // 副本自己的规则要显示成"下一条要照做的规矩"，玩家才有具体目标
   const ruleLine = await evaluate(`(() => {
@@ -1182,6 +1184,7 @@ try {
   /* 占用中就算了，临时目录系统会清 */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 
 

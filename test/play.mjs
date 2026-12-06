@@ -24,6 +24,7 @@ import {
   replayToStep,
   sideEffectFor,
   nextRuleFor,
+  hiddenUnlocked,
 } from '../src/play-engine.mjs';
 import { RESOURCE_DEFAULTS, DIFFICULTY_SANITY } from '../src/play-config.mjs';
 
@@ -419,8 +420,55 @@ console.log('== 副本自己的规则参与玩法 ==');
   check('回放后规矩游标一致', replay.ruleCursor === done.ruleCursor, `${replay.ruleCursor} vs ${done.ruleCursor}`);
 }
 
+console.log('== 追查真相（隐藏路线）==');
+{
+  const ruleRecord = {
+    ...record,
+    rules: ['第一声钟响时先看值班簿', '不要走进亮着灯的钟室', '沿有月光的楼梯下行'],
+    truth: '钟楼不是困人，是让走错的路退回去，代价是忘掉这段路。',
+  };
+
+  check('开局不显示追查', !choicesFor(createRun(ruleRecord)).some((c) => c.id === 'investigate'));
+
+  // 只照做一条规矩：还差一条，不解锁
+  let one = createRun(ruleRecord);
+  for (let i = 0; i < 4; i += 1) one = applyChoice(one, 'observe');
+  one = applyChoice(one, 'follow');
+  check('只照做一条规矩不解锁', hiddenUnlocked(one) === false, String(one.ruleCursor));
+
+  // 两条规矩 + 线索够：解锁
+  let ready = applyChoice(one, 'follow');
+  check('照做两条后解锁', hiddenUnlocked(ready) === true, `cursor=${ready.ruleCursor} clue=${ready.clue}`);
+  check('解锁后出现追查选项', choicesFor(ready).some((c) => c.id === 'investigate'));
+
+  // 线索不够时仍不解锁
+  let lowClue = createRun(ruleRecord);
+  lowClue = applyChoice(applyChoice(lowClue, 'observe'), 'observe');
+  lowClue = applyChoice(lowClue, 'follow');
+  lowClue = applyChoice(lowClue, 'follow');
+  check('线索不够不解锁', hiddenUnlocked(lowClue) === false, `clue=${lowClue.clue}`);
+
+  // 未解锁时强行调用：状态不变
+  const blocked = applyChoice(lowClue, 'investigate');
+  check('未解锁时追查无效', blocked.turn === lowClue.turn && blocked.status === 'playing');
+
+  // 追查：直接收束到最好结局，结局正文用隐藏真相
+  const ended = applyChoice(ready, 'investigate');
+  check('追查直接结束', ended.status === 'ended', ended.status);
+  check('追查拿到最好结局', ended.endingKind === 'best', ended.endingKind);
+  check('结局正文是隐藏真相', ended.ending?.text === ruleRecord.truth, String(ended.ending?.text));
+  check('标记了真相已揭示', ended.hiddenRevealed === true);
+  check('日志里有 hidden 行', ended.log.some((l) => l.kind === 'hidden'), '缺少 hidden 日志');
+
+  // 回放一致
+  const replay = applySequence(ruleRecord, ended.choicesMade);
+  check('回放后结局一致', replay.endingKind === ended.endingKind, `${replay.endingKind} vs ${ended.endingKind}`);
+  check('回放后真相一致', replay.ending?.text === ended.ending?.text);
+}
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 process.exitCode = fail === 0 ? 0 : 1;
+
+
 
 
 

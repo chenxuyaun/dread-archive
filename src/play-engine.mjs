@@ -73,7 +73,34 @@ export const ACTIONS = {
     clue: 2,
     sanity: 1,
   },
+  /* 追查真相：只有照做过足够多的规矩、线索也够的时候才出现。
+     这是"隐藏真相"这个字段第一次真正参与玩法——之前它只在结算屏被念一遍。 */
+  investigate: {
+    id: 'investigate',
+    label: '追查真相',
+    desc: '顺着已经照做的规矩追下去：时间 -2，线索 +1，直接收束到最好结局',
+    time: -2,
+    clue: 1,
+  },
 };
+
+/**
+ * 隐藏路线有没有解锁。
+ *
+ * 条件全部来自这份副本自己的内容：
+ *   - 至少要有两条规矩（照做了才算数，ruleCursor 推进）
+ *   - 线索够拿到最好结局
+ *
+ * 不满足就不能选「追查真相」——否则"隐藏真相"就成了一个随时可用的保底按钮，
+ * 拿它换最好结局太容易，这个机制就没有重量了。
+ */
+export function hiddenUnlocked(run) {
+  const rules = Array.isArray(run?.record?.rules) ? run.record.rules : [];
+  if (rules.length < 2) return false;
+  if ((run.ruleCursor || 0) < 2) return false;
+  if ((run.clue || 0) < RESOURCE_DEFAULTS.clueForBest) return false;
+  return run.status === 'playing';
+}
 
 /** 抉择回合才给的两个方向性选项 */
 export const STANCE_ACTIONS = ['careful', 'bold'];
@@ -149,8 +176,10 @@ export function choicesFor(run) {
   const base = onChoiceTurn ? [...STANCE_ACTIONS, 'observe'] : ['observe', 'follow', 'force'];
   // 手里有道具时多一个选项，放在最后
   const ids = run.items?.length ? [...base, 'useItem'] : base;
+  // 隐藏路线解锁时再往后加一个，永远放最后，避免把常规选项挤掉
+  const idsFinal = hiddenUnlocked(run) ? [...ids, 'investigate'] : ids;
 
-  return ids.map((id) => {
+  return idsFinal.map((id) => {
     const action = ACTIONS[id];
     let note = '';
     if (id === 'follow' || id === 'careful') {
@@ -242,6 +271,26 @@ export function applyChoice(run, actionId) {
     next.sanity = clamp(next.sanity - 1, 0, next.sanityMax);
     next.cost = clamp((next.cost || 0) + 1, 0, 99);
     next.log.push({ kind: 'bad', text: `你押了一把，换回一点线索。（理智 ${next.sanity}，线索 ${next.clue}）` });
+  } else if (actionId === 'investigate') {
+    // 用进入这次行动之前的状态判断：next 里已经加过这条行动自己的线索，
+    // 拿 next 判断会让人差 1 点线索也能解锁
+    if (!hiddenUnlocked(run)) {
+      return run;
+    }
+    next.hiddenRevealed = true;
+    next.log.push({
+      kind: 'hidden',
+      text: run.record?.truth
+        ? `你顺着照过的规矩追下去，摸到了这份副本的真相：${run.record.truth}`
+        : '你顺着照过的规矩追下去，这一路终于连起来了。',
+    });
+    const ended = finish(next, 'best');
+    // 追查出局时把真相放进结局正文：这是"隐藏真相"唯一一次直接作用在结果上
+    const base = ended.ending || {};
+    return {
+      ...ended,
+      ending: run.record?.truth ? { ...base, text: run.record.truth } : base,
+    };
   } else if (actionId === 'useItem') {
     if (!next.items.length) {
       // 没东西可用就当没发生：不动资源，也不记这一步
@@ -410,6 +459,7 @@ export function referenceRun(record) {
   }
   return run;
 }
+
 
 
 
