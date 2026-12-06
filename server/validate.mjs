@@ -62,6 +62,93 @@ function editDistance(x, y) {
   return prev[n];
 }
 
+/* ─────────────────────────────────────────── 扣题自检 ───────────────── */
+
+/**
+ * 中文虚词与高频占位词：做关键词匹配时要剔掉，否则"的/了/在"会到处命中。
+ */
+const STOPWORDS = new Set(
+  '的 了 在 是 和 与 或 也 都 就 而 及 等 被 把 让 使 对 从 到 向 为 以 于 由 并 但 却 又 再 还 很 更 最 太 不 没 无 有 这 那 它 他 她 你 我 们 个 些 种 条 次 时 时候 之 其 中 上 下 内 外 前 后 里 边 会 能 可 要 需 应 该 得 着 过 呢 吗 吧 啊 嘛 一个 一种 一样 什么 怎么 如何 因为 所以 但是 如果 虽然 然后 而且 已经 自己 这里 那里 这个 那个 然后 之后 之前 时候'.split(
+    /\s+/
+  )
+);
+
+/** 把一段中文切成二元组——不用分词库，滑动窗口足够做扣题判断 */
+function grams(text) {
+  const clean = String(text || '')
+    .replace(/[，。！？、；：""''「」『』（）()【】《》\s·—…\-]/g, ' ')
+    .replace(/[A-Za-z0-9]+/g, ' ');
+  const out = new Set();
+  for (const chunk of clean.split(/\s+/)) {
+    if (!chunk) continue;
+    if (chunk.length <= 2) {
+      if (!STOPWORDS.has(chunk)) out.add(chunk);
+      continue;
+    }
+    // 必须用滑动窗口（步长 1）：按 2 切会让「钟楼」和「楼钟」这种错位永远对不上
+    for (let i = 0; i + 2 <= chunk.length; i += 1) {
+      const g = chunk.slice(i, i + 2);
+      if (!STOPWORDS.has(g)) out.add(g);
+    }
+  }
+  return out;
+}
+
+export function overlapScore(a, b) {
+  const A = grams(a);
+  const B = grams(b);
+  if (!A.size || !B.size) return 0;
+  let hit = 0;
+  for (const g of A) if (B.has(g)) hit += 1;
+  return hit / Math.min(A.size, B.size);
+}
+
+/**
+ * 内容自检：只检查**结构关系**，不评判文笔。
+ *
+ * 三类问题会让人玩到一半发现"这副本是散的"：
+ *   1. 简介和机制各说各的（同一个地方，两种规则）
+ *   2. 结局条件跟任何一条规则都对不上（玩家无从推理）
+ *
+ * 只做「结局 vs 规则」是因为实测区分度够（相关 0.41 / 无关 0.00）。
+ * 试过「实体 vs 机制」「简介 vs 机制」，相关样本只有 0.07 上下、无关样本也能到 0.07，
+ * 阈值怎么调都会误报，所以不做。
+ *
+ * 这类问题不适合直接判失败——文本匹配天然有误差，误杀比放过更伤。
+ * 所以返回警告，随生成结果一起给前端显示，让人自己判断。
+ */
+export function contentWarnings(record) {
+  const warnings = [];
+  const rules = Array.isArray(record?.rules) ? record.rules : [];
+  const endings = Array.isArray(record?.endings) ? record.endings : [];
+
+  // 2. 结局条件是否踩到规则：每个结局至少该和一条规则有交集
+  //    「按规则…」「遵守全部…」这类总结式条件天然不点名具体规则，
+  //    真模型实测里最佳结局就是这么写的，不该算脱节。
+  const SUMMARY_CONDITION = /(按规则|依照规则|遵守|照做|全部规则|所有规则|每一步都|全程)/;
+  const detached = endings.filter((ending) => {
+    if (!ending?.condition) return false;
+    if (SUMMARY_CONDITION.test(ending.condition)) return false;
+    return !rules.some((rule) => overlapScore(ending.condition, rule) >= 0.12);
+  });
+  if (rules.length && detached.length === endings.length && endings.length > 0) {
+    warnings.push({
+      field: 'endings',
+      kind: 'detached',
+      message: `全部 ${endings.length} 个结局的条件都与规则无关，玩家没有推理依据`,
+    });
+  } else if (detached.length) {
+    warnings.push({
+      field: 'endings',
+      kind: 'detached',
+      message: `${detached.length} 个结局的条件与规则无关：${detached.map((e) => e.title).join('、')}`,
+    });
+  }
+
+
+  return warnings;
+}
+
 /**
  * 找出「把一条规则取反当第二条」的镜像对。
  *
@@ -377,4 +464,7 @@ export function describeFailure(failure) {
   };
   return map[failure.reason] || `${name}不合格`;
 }
+
+
+
 

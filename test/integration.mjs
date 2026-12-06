@@ -164,6 +164,7 @@ console.log('== 正常生成 ==');
     check('维度来自表单', r.dimension === '时间夹层', r.dimension);
     check('难度来自表单', r.difficulty === '微恐', r.difficulty);
     check('规则 4 条', r.rules.length === 4, String(r.rules.length));
+  check('响应带自检字段', Array.isArray(json.warnings), JSON.stringify(json.warnings));
     check('关键选择 2 条', r.keyChoices.length === 2);
     check('结局 2 个', r.endings.length === 2);
     check('隐藏真相非空', Boolean(r.truth));
@@ -280,6 +281,7 @@ await Promise.all([
   new Promise((resolve) => upstream.close(resolve)),
 ]);
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 
 

@@ -2080,3 +2080,18 @@ body[data-share-mode="true"] .preview-panel {
     backdrop-filter: none;
   }
 }
+
+/* 内容自检提示：轻量、不抢戏，但看得见 */
+.content-warnings {
+  margin: 0 0 10px;
+  padding: 9px 12px;
+  border-left: 2px solid rgba(190,150,70,.75);
+  background: rgba(60,44,18,.32);
+}
+.content-warnings[hidden] { display: none; }
+.content-warnings .warn-label {
+  display: block; margin-bottom: 4px;
+  color: #c9a86a; font: 9.5px var(--mono); letter-spacing: .14em;
+}
+.content-warnings p { margin: 0 0 3px; color: #b8a88c; font: 11.5px/1.65 var(--serif); }
+.content-warnings p:last-child { margin-bottom: 0; }

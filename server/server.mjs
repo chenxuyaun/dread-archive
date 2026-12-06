@@ -39,7 +39,7 @@ import {
   PLACES,
 } from './catalog.mjs';
 import { SYSTEM_PROMPT, buildUserPrompt } from './prompt.mjs';
-import { extractJson, validateRecord, describeFailure, salvageRecord } from './validate.mjs';
+import { extractJson, validateRecord, describeFailure, salvageRecord, contentWarnings } from './validate.mjs';
 import { openDb, uuid, listCases, insertCase, findCaseForUser, updateCaseForUser, deleteCaseForUser, upsertImage, listImages, findImage, findUserById, findUserByUsername, findUserByLinuxdoSub, createUser, touchLogin, bindLinuxdo, saveOauthState, takeOauthState, purgeGuestAccounts, takeDailyUsage, readDailyUsage, purgeUsageBefore, insertPlay, listPlays, playStats, casePopularity, unlockedEndings, listPlaysByDay, dailyStats, bestPlayForCase, bestPlayForDay, playSummary, dailySummary, findActiveShare, createShare, revokeShares, findSharePayload, incrementShareViews } from './db.mjs';
 import {
   register as registerUser,
@@ -669,7 +669,7 @@ async function handleGenerate(req, res) {
     noteDuration(METRICS.generate.durations, Date.now() - started);
     if (attempt > 1) METRICS.generate.retried += 1;
 
-    sendJson(res, 200, { ok: true, record: checked.record, attempts: attempt });
+    sendJson(res, 200, { ok: true, record: checked.record, attempts: attempt, warnings: contentWarnings(checked.record) });
     return;
   }
 
@@ -857,7 +857,13 @@ async function handleGenerateStream(req, res) {
       if (salvageNotes) METRICS.generate.salvaged += 1;
       if (attempt > 1) METRICS.generate.retried += 1;
 
-      send('done', { record: checked.record, attempts: attempt, elapsedMs: Date.now() - started, salvaged: salvageNotes });
+      send('done', {
+        record: checked.record,
+        attempts: attempt,
+        elapsedMs: Date.now() - started,
+        salvaged: salvageNotes,
+        warnings: contentWarnings(checked.record),
+      });
       return;
     }
 
@@ -2083,6 +2089,7 @@ function shutdown(signal) {
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
+
 
 
 

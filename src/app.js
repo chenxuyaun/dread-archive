@@ -1001,6 +1001,26 @@ function endingCollectionMarkup() {
   </div>`;
 }
 
+/**
+ * 内容自检警告：只提示，不阻断。
+ *
+ * 文本相似度天然有误差，误杀一份好副本比放过一份散的更伤。
+ * 显示在预览面板顶部，让人自己判断要不要重生成。
+ */
+function showContentWarnings(warnings) {
+  const box = document.querySelector("#content-warnings");
+  if (!box) return;
+  const list = Array.isArray(warnings) ? warnings.filter((w) => w?.message) : [];
+  if (!list.length) {
+    box.hidden = true;
+    box.innerHTML = "";
+    return;
+  }
+  box.hidden = false;
+  box.innerHTML =
+    `<span class="warn-label">自检提示</span>` +
+    list.map((w) => `<p>${esc(w.message)}</p>`).join("");
+}
 /** 个人最佳那一行 */
 function bestLineText() {
   if (!playBest) return "";
@@ -2245,6 +2265,7 @@ async function requestGenerationStream() {
         donePayload.attempts > 1 ? `生成完成（第 ${donePayload.attempts} 次尝试通过），已存入历史。` : donePayload.salvaged?.length ? `生成完成（自动修正 ${donePayload.salvaged.length} 处结构问题），已存入历史。` : "生成完成，已存入历史。"
       );
       revealPreview();
+      showContentWarnings(donePayload.warnings);
       showToast("副本生成完成。");
 
       // 游客也保存并配图：服务端会给这个浏览器一个隐藏身份，隔离照旧
@@ -2377,6 +2398,7 @@ async function requestGeneration() {
       data.attempts > 1 ? `生成完成（第 ${data.attempts} 次尝试通过），已存入历史。` : data.salvaged?.length ? `生成完成（自动修正 ${data.salvaged.length} 处结构问题），已存入历史。` : "生成完成，已存入历史。"
     );
     revealPreview();
+    showContentWarnings(data.warnings);
     showToast("副本生成完成。");
     // 刷新一次服务端状态：额度会减一，侧栏数字要跟着动
     probeService().catch(() => {});
@@ -2676,6 +2698,7 @@ function previewMarkup(record = currentRecord, options = {}) {
       <div class="preview-toolbar-label"><strong>${share ? "共享副本" : "副本预览"}</strong><span class="mini-divider"></span><span id="draft-label">${share ? `由 ${esc(options.ownerName || "匿名")} 分享` : `当前样例 · ${esc(record.id)}`}</span></div>
       ${share ? `<a class="preview-refresh" href="/">${icon("seed")}我也要做一个</a>` : `<button class="preview-refresh" type="button" data-action="next-case">${icon("refresh")}换一批</button>`}
     </div>
+    ${share ? "" : `<div class="content-warnings" id="content-warnings" hidden></div>`}
     ${
       share
         ? ""
@@ -3564,6 +3587,8 @@ maybeRenderShareView()
   // 把参数从地址栏去掉，避免刷新时重复提示
   window.history.replaceState({}, "", window.location.pathname);
 })();
+
+
 
 
 

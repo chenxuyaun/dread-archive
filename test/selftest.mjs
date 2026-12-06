@@ -17,7 +17,7 @@ import {
   imageForPlace,
 } from '../server/catalog.mjs';
 import { buildUserPrompt, SYSTEM_PROMPT } from '../server/prompt.mjs';
-import { extractJson, stripLeadingIndex, findMirroredRules, validateRecord, makeCaseId, salvageRecord } from '../server/validate.mjs';
+import { extractJson, stripLeadingIndex, findMirroredRules, validateRecord, makeCaseId, salvageRecord, contentWarnings } from '../server/validate.mjs';
 
 let pass = 0;
 let fail = 0;
@@ -412,6 +412,59 @@ console.log('== 兜底修正只截断、不编造 ==');
   check('本来合格就不需要修', salvageRecord({ ...base, rules: tooMany.rules.slice(0, 4) }, mildInput) === null);
 }
 
+console.log('== 内容自检（扣题）==');
+{
+  const tied = {
+    intro: '你站在钟楼废墟前，每一层的钟都停在不同的时刻。',
+    mechanism: '钟楼每十三分钟把走廊恢复成刚进门时的样子。',
+    rules: ['第一次钟响时先翻看值班簿', '沿着有月光的楼梯往下走', '不要在钟室里停留超过一个完整周期'],
+    endings: [
+      { title: '准点离场', condition: '在第二次钟响前核对完值班簿并从有月光的楼梯下行' },
+      { title: '多出来的一轮', condition: '在钟室里停留超过一个完整周期' },
+    ],
+    entities: [{ name: '值夜人', form: '沿钟楼环形楼梯巡视', behavior: '遇人即停' }],
+  };
+  check('扣题的副本没有警告', contentWarnings(tied).length === 0, JSON.stringify(contentWarnings(tied)));
+
+  const detached = {
+    mechanism: '这里的海面每天涨潮两次。',
+    rules: ['不要数货架上的关东煮', '听见门铃时先看表'],
+    endings: [{ title: '下班', condition: '走到对面街口打一辆车回家' }],
+    entities: [{ name: '看海的老人', form: '坐在防波堤上看远处', behavior: '每天同一时刻出现' }],
+  };
+  const warns = contentWarnings(detached);
+  check('结局与规则脱节能被发现', warns.some((w) => w.field === 'endings' && w.kind === 'detached'), JSON.stringify(warns));
+  check('只报有据可依的一类问题', warns.every((w) => w.field === 'endings'), JSON.stringify(warns));
+
+  // 部分结局脱节时只报具体是哪几个
+  const partial = {
+    ...tied,
+    endings: [...tied.endings, { title: '走错了', condition: '走到对面街口打一辆车回家' }],
+  };
+  const partialWarn = contentWarnings(partial);
+  check('部分脱节指名道姓', partialWarn.some((w) => w.message.includes('走错了')), JSON.stringify(partialWarn));
+
+  // 真实产物回归：最佳结局写成"按规则…"这类总结句时不该误报
+  const realSample = {
+    rules: [
+      '校门口公告栏只张贴三张通知，若有第四张请勿理会',
+      '进入办公室前确认桌面日历年份是 1998 年',
+      '若在走廊听见广播重播立刻闭眼默数十秒',
+      '离开时若被保安询问几点了请指手表',
+    ],
+    endings: [
+      { title: '修正的终曲', condition: '按规则修正所有时间锚点并成功带出钥匙' },
+      { title: '循环的囚徒', condition: '忽略广播重播或确认了错误的日期并带走了物品' },
+    ],
+  };
+  check('真模型样本不误报', contentWarnings(realSample).length === 0, JSON.stringify(contentWarnings(realSample)));
+  // 没有结局/规则时不该崩，也不该乱报
+  check('空记录不崩', Array.isArray(contentWarnings({})) && contentWarnings({}).length === 0, '崩了');
+  check('null 不崩', Array.isArray(contentWarnings(null)), '崩了');
+}
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 process.exit(fail === 0 ? 0 : 1);
+
+
+
 

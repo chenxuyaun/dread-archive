@@ -981,6 +981,29 @@ console.log('== 对比度（WCAG AA）==');
   await evaluate(`document.querySelector('[data-nav="workbench"]').click()`);
   await sleep(500);
 }
+console.log('== 内容自检提示 ==');
+{
+  // 无警告时容器应隐藏
+  const hiddenByDefault = await evaluate(`document.querySelector('#content-warnings')?.hidden !== false`);
+  check('没有警告时不显示', hiddenByDefault === true, String(hiddenByDefault));
+
+  // 容器存在于预览面板里（没有它，服务端返回的 warnings 无处显示）
+  const exists = await evaluate(`Boolean(document.querySelector('#content-warnings'))`);
+  check('预览里有自检容器', exists === true);
+
+  // 塞一条内容进去，验证可见性与文案渲染
+  const shown = await evaluate(`(() => {
+    const box = document.querySelector('#content-warnings');
+    if (!box) return null;
+    box.hidden = false;
+    box.innerHTML = '<span class="warn-label">自检提示</span><p>测试文案</p>';
+    return { display: getComputedStyle(box).display, text: box.textContent };
+  })()`);
+  check('容器显示后能看到文案', shown && shown.display !== 'none' && /测试文案/.test(shown.text), JSON.stringify(shown));
+
+  // 复原，别影响后续视图
+  await evaluate(`(() => { const b = document.querySelector('#content-warnings'); if (b) { b.hidden = true; b.innerHTML = ''; } return true; })()`);
+}
 console.log('== 页面无 JS 异常 ==');
 {
   check('没有未捕获异常或 console.error', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
@@ -1009,6 +1032,8 @@ try {
   /* 占用中就算了，临时目录系统会清 */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
+
 
 
 
