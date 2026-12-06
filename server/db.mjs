@@ -1021,6 +1021,108 @@ export function accountOverview(userId) {
   };
 }
 
+/**
+ * 导出某个人的全部数据。
+ *
+ * 只给"属于他的东西"：账号信息（不含密码哈希、不含会话）、副本、对局、配图元信息。
+ * 分享链接只给 token 和它的归属，方便他确认哪些还开着。
+ */
+export function exportUserData(userId) {
+  const db = getDb();
+  const user = db
+    .prepare('SELECT id, username, email, display_name, avatar_url, created_at FROM users WHERE id = ?')
+    .get(userId);
+  if (!user) return null;
+
+  const cases = db
+    .prepare('SELECT case_key, parent_key, record, created_at, updated_at, series_name FROM cases WHERE user_id = ? ORDER BY created_at ASC')
+    .all(userId)
+    .map((row) => {
+      let record = null;
+      try {
+        record = JSON.parse(row.record);
+      } catch {
+        record = null;
+      }
+      return {
+        caseKey: row.case_key,
+        parentKey: row.parent_key,
+        seriesName: row.series_name,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        record,
+      };
+    });
+
+  const plays = db
+    .prepare('SELECT * FROM plays WHERE user_id = ? ORDER BY created_at ASC')
+    .all(userId)
+    .map((row) => ({ ...row, choices: safeJson(row.choices) }));
+
+  const images = db
+    .prepare(
+      `SELECT i.case_key, i.target, i.kind, i.label, i.status, i.file, i.mime, i.created_at
+         FROM images i JOIN cases c ON c.case_key = i.case_key
+        WHERE c.user_id = ? ORDER BY i.created_at ASC`
+    )
+    .all(userId);
+
+  const shares = db
+    .prepare(
+      `SELECT s.token, s.case_key, s.created_at
+         FROM shares s JOIN cases c ON c.case_key = s.case_key
+        WHERE c.user_id = ? ORDER BY s.created_at ASC`
+    )
+    .all(userId)
+    .map((row) => ({ token: row.token, caseKey: row.case_key, createdAt: row.created_at }));
+
+  return {
+    exportedAt: nowIso(),
+    format: 'dread-archive/v1',
+    user: {
+      username: user.username,
+      email: user.email,
+      displayName: user.display_name,
+      avatarUrl: user.avatar_url,
+      createdAt: user.created_at,
+    },
+    counts: { cases: cases.length, plays: plays.length, images: images.length, shares: shares.length },
+    cases,
+    plays,
+    images,
+    shares,
+  };
+}
+
+function safeJson(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 注销账号。
+ *
+ * 子表都是 ON DELETE CASCADE（且 PRAGMA foreign_keys 已开），删 users 一行就够。
+ * 配图文件不在库里，要单独清理；先收集路径再删行，否则查不到该删哪些。
+ */
+export function deleteUserAccount(userId) {
+  const db = getDb();
+  const files = db
+    .prepare(
+      `SELECT i.file FROM images i JOIN cases c ON c.case_key = i.case_key
+        WHERE c.user_id = ? AND i.file IS NOT NULL`
+    )
+    .all(userId)
+    .map((row) => row.file);
+  const info = db.prepare('SELECT username FROM users WHERE id = ?').get(userId);
+  if (!info) return null;
+  db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+  return { username: info.username, files };
+}
+
 /* ─────────────────────────────────────────── 游客清理 ───────────────── */
 
 /**

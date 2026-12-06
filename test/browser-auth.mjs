@@ -622,6 +622,38 @@ console.log('== 分享链接 ==');
     );
     check('账号页有创作总览', overview.count === 6, JSON.stringify(overview));
     check('总览含副本与试玩', overview.labels.includes('云端副本') && overview.labels.includes('试玩'), JSON.stringify(overview.labels));
+
+    // 数据与账号：导出全部数据 + 注销表单开合
+    const exported = await evaluate(`(async () => {
+      let filename = null;
+      let blobType = null;
+      const origCreate = URL.createObjectURL;
+      const origClick = HTMLAnchorElement.prototype.click;
+      URL.createObjectURL = (blob) => { blobType = blob.type; return 'blob:mock'; };
+      HTMLAnchorElement.prototype.click = function () { filename = this.download; };
+      document.querySelector('[data-action="export-all"]').click();
+      const started = Date.now();
+      while (!filename && Date.now() - started < 15000) await new Promise((r) => setTimeout(r, 100));
+      URL.createObjectURL = origCreate;
+      HTMLAnchorElement.prototype.click = origClick;
+      return { filename, blobType };
+    })()`);
+    check('能导出全部数据', /\.json$/.test(exported.filename || ''), JSON.stringify(exported));
+    check('导出类型是 JSON', /json/.test(exported.blobType || ''), String(exported.blobType));
+
+    const formToggle = await evaluate(`(() => {
+      const form = document.querySelector('#delete-form');
+      if (!form) return { error: 'no-form' };
+      const before = form.hidden;
+      document.querySelector('[data-action="ask-delete"]').click();
+      const afterOpen = form.hidden;
+      document.querySelector('[data-action="cancel-delete"]').click();
+      const afterCancel = form.hidden;
+      return { before, afterOpen, afterCancel };
+    })()`);
+    check('注销表单默认收起', formToggle.before === true, JSON.stringify(formToggle));
+    check('点注销才展开', formToggle.afterOpen === false, JSON.stringify(formToggle));
+    check('取消能收起', formToggle.afterCancel === true, JSON.stringify(formToggle));
   }
 /* ─────────────────────────────────────── 战绩册 ───────────────────── */
 
@@ -816,6 +848,7 @@ try {
   /* ignore */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 
 

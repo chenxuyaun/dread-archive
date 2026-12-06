@@ -2207,3 +2207,15 @@ body[data-share-mode="true"] .preview-panel {
 .overview-item strong { display: inline; }
 .overview-item span { display: inline; font-size: 10.5px; }
 .overview-item small { margin-top: 4px; }
+
+/* 危险操作：注销账号 */
+.plain-button.danger { border-color: rgba(180,80,80,.55); color: #d69a95; }
+.plain-button.danger:hover { border-color: #cf6a63; color: #f0b6b0; }
+.delete-warn {
+  margin: 0 0 10px; padding: 8px 11px;
+  border-left: 2px solid rgba(200,90,80,.8);
+  background: rgba(60,20,20,.4);
+  color: #d8a49f; font: 11.5px/1.65 var(--serif);
+}
+.button-primary.danger-solid { background: linear-gradient(180deg, #8a2f2f, #6d2424); border-color: #a8443f; }
+.button-primary.danger-solid:hover { background: linear-gradient(180deg, #9c3838, #7a2a2a); }

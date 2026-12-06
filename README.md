@@ -295,6 +295,24 @@ endings[] / reward / cost / image / id / label / source / generatedAt`。
 - **收集结局**按「副本 + 结局标题」去重，同一结局反复打不计
 - **配图**只数 `status = 'ready'` 的，失败的不算
 
+### 数据可带走，账号可删除
+
+账号页底部有「数据与账号」：
+
+- **导出全部数据** → `GET /api/account/export` 返回一份 JSON
+  （`format: dread-archive/v1`），包含副本全文、对局记录、配图元信息、分享 token。
+  **不含密码哈希、不含会话 token**——导出的是"我的内容"，不是"我的凭证"。
+- **注销账号** → `DELETE /api/account`，三重确认：先展开表单、完整输入用户名、再验当前密码。
+
+注销走的是数据库级联：`cases / plays / shares / sessions` 都是
+`ON DELETE CASCADE`（且 `PRAGMA foreign_keys = ON`），删 `users` 一行即清空。
+配图文件不在库里，先收集路径再删行，最后逐个 `unlink`。
+
+> ⚠️ 这里踩过一个真 bug：第一版密码校验写的是 `actor.user.hasPassword`，
+> 但 `toActor()` 只暴露公开字段、没有这个属性，判断恒为假——**随便填个密码就能删号**。
+> 改成直接读库里的 `password_hash` 后才正确。测试里专门有「密码不对不删」
+> 和「两次失败后账号还在」两条断言盯着。
+
 ### linux.do 登录（OpenID Connect）
 
 linux.do 的 Connect 是标准 OIDC，实现走授权码 + PKCE：

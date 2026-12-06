@@ -20,7 +20,7 @@ import httpModule from 'node:http';
 import httpsModule from 'node:https';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { dirname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -40,7 +40,7 @@ import {
 } from './catalog.mjs';
 import { SYSTEM_PROMPT, buildUserPrompt } from './prompt.mjs';
 import { extractJson, validateRecord, describeFailure, salvageRecord, contentWarnings } from './validate.mjs';
-import { openDb, uuid, listCases, insertCase, findCaseForUser, updateCaseForUser, deleteCaseForUser, upsertImage, listImages, findImage, findUserById, findUserByUsername, findUserByLinuxdoSub, createUser, touchLogin, bindLinuxdo, saveOauthState, takeOauthState, purgeGuestAccounts, takeDailyUsage, readDailyUsage, purgeUsageBefore, insertPlay, listPlays, playStats, casePopularity, unlockedEndings, listPlaysByDay, dailyStats, bestPlayForCase, bestPlayForDay, playSummary, dailySummary, findActiveShare, createShare, revokeShares, findSharePayload, incrementShareViews, seriesOf, seriesOverview, renameSeries, accountOverview } from './db.mjs';
+import { openDb, uuid, listCases, insertCase, findCaseForUser, updateCaseForUser, deleteCaseForUser, upsertImage, listImages, findImage, findUserById, findUserByUsername, findUserByLinuxdoSub, createUser, touchLogin, bindLinuxdo, saveOauthState, takeOauthState, purgeGuestAccounts, takeDailyUsage, readDailyUsage, purgeUsageBefore, insertPlay, listPlays, playStats, casePopularity, unlockedEndings, listPlaysByDay, dailyStats, bestPlayForCase, bestPlayForDay, playSummary, dailySummary, findActiveShare, createShare, revokeShares, findSharePayload, incrementShareViews, seriesOf, seriesOverview, renameSeries, accountOverview, exportUserData, deleteUserAccount } from './db.mjs';
 import {
   register as registerUser,
   login as loginUser,
@@ -54,6 +54,7 @@ import {
   changePassword,
   readCookie,
   SESSION_COOKIE,
+  verifyPassword,
 } from './auth.mjs';
 import {
   loadOauthConfig,
@@ -1865,6 +1866,80 @@ async function route(req, res) {
     handleMe(req, res);
     return;
   }
+  /* ── 导出我的全部数据 ── */
+  if (pathname === '/api/account/export' && req.method === 'GET') {
+    const actor = requireActor(req, res);
+    if (!actor) return;
+    const data = exportUserData(actor.user.id);
+    if (!data) {
+      sendJson(res, 404, { ok: false, kind: 'not-found' });
+      return;
+    }
+    const filename = `dread-archive-${data.user.username}-${new Date().toISOString().slice(0, 10)}.json`;
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${filename.replace(/[^\w.-]/g, '_')}"`,
+      'Cache-Control': 'no-store',
+    });
+    res.end(JSON.stringify(data, null, 2));
+    return;
+  }
+
+  /* ── 注销账号：要输用户名 + 当前密码，删完不可恢复 ── */
+  if (pathname === '/api/account' && req.method === 'DELETE') {
+    const actor = requireActor(req, res);
+    if (!actor) return;
+    if (actor.isGuest) {
+      sendJson(res, 403, { ok: false, kind: 'guest', message: '游客身份没有可注销的账号。' });
+      return;
+    }
+    if (!sameOriginOk(req)) {
+      sendJson(res, 403, { ok: false, kind: 'forbidden' });
+      return;
+    }
+    const body = await readJsonBody(req, res);
+    if (body === undefined) return;
+    if (String(body?.confirm || '') !== actor.user.username) {
+      sendJson(res, 400, { ok: false, kind: 'confirm-mismatch', message: '请输入完整的用户名以确认。' });
+      return;
+    }
+    /**
+     * 有本地密码的账号必须验密码。
+     *
+     * 不能用 actor.user.hasPassword —— toActor() 只暴露公开字段，没有这个属性，
+     * 判断会恒为 false，密码校验被静默跳过（实测：随便填个密码就能删号）。
+     * 这里直接读库里的 password_hash。
+     */
+    const fullUser = findUserById(actor.user.id);
+    if (fullUser?.password_hash) {
+      if (!body?.password || !verifyPassword(String(body.password), fullUser.password_hash)) {
+        sendJson(res, 400, { ok: false, kind: 'bad-password', message: '当前密码不正确。' });
+        return;
+      }
+    }
+    const removed = deleteUserAccount(actor.user.id);
+    if (!removed) {
+      sendJson(res, 404, { ok: false, kind: 'not-found' });
+      return;
+    }
+    // 图片文件不在事务里，单独清；删失败不影响账号已经删掉这件事
+    let removedFiles = 0;
+    for (const rel of removed.files) {
+      try {
+        const abs = normalize(join(IMAGE_DIR, rel));
+        if (abs.startsWith(IMAGE_DIR + sep) && existsSync(abs)) {
+          unlinkSync(abs);
+          removedFiles += 1;
+        }
+      } catch {
+        /* 单个文件删不掉不算失败 */
+      }
+    }
+    console.log(`[dread] 注销账号 user=${removed.username} files=${removedFiles}`);
+    destroySession(req);
+    sendJsonWith(res, 200, { ok: true, removedFiles }, { 'Set-Cookie': clearCookie() });
+    return;
+  }
   /* ── 账号总览：这个人在这站留下了什么 ── */
   if (pathname === '/api/account/summary' && req.method === 'GET') {
     const actor = requireActor(req, res);
@@ -2186,6 +2261,10 @@ function shutdown(signal) {
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
+
+
+
+
 
 
 

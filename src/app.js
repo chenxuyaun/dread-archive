@@ -3171,6 +3171,26 @@ function accountView() {
           </div>
         </section>
         <section class="settings-card">
+          <div class="settings-card-head"><h2>数据与账号</h2><span class="tag">可带走 · 可删除</span></div>
+          <div class="settings-card-body">
+            <div class="account-actions">
+              <button class="plain-button" type="button" data-action="export-all">${icon("file")}导出全部数据</button>
+              <button class="plain-button danger" type="button" data-action="ask-delete">${icon("lock")}注销账号</button>
+            </div>
+            <div class="notice-box">导出的是一份 JSON，包含你的副本、对局、配图与分享记录。注销会删除全部内容，无法恢复。</div>
+            <form class="settings-form" id="delete-form" hidden autocomplete="off">
+              <p class="delete-warn">注销会永久删除这个账号下的所有副本、对局与配图，不能撤回。</p>
+              <div class="field-block"><label class="field-label" for="delete-confirm">输入用户名 <strong>${esc(user.username)}</strong> 确认</label><input class="control" id="delete-confirm" maxlength="40" placeholder="${esc(user.username)}" /></div>
+              <div class="field-block"><label class="field-label" for="delete-password">当前密码</label><input class="control" id="delete-password" type="password" autocomplete="current-password" /></div>
+              <p class="auth-error" id="delete-error" role="alert" hidden></p>
+              <div class="account-actions">
+                <button class="button-primary danger-solid" type="submit" id="delete-submit">确认注销</button>
+                <button class="plain-button" type="button" data-action="cancel-delete">取消</button>
+              </div>
+            </form>
+          </div>
+        </section>
+        <section class="settings-card">
           <div class="settings-card-head"><h2>修改密码</h2><span class="tag">${user.hasPassword ? "本地密码" : "linux.do 登录"}</span></div>
           <div class="settings-card-body">
             ${
@@ -3674,6 +3694,83 @@ function downloadCurrentRecord(format = "md") {
   showToast(`已导出 ${name}`);
 }
 
+
+/**
+ * 账号页的两个危险/重要动作。
+ *
+ * 注销是不可逆的，所以：
+ *   1. 要点「注销账号」先展开表单（防误触）
+ *   2. 要完整输入用户名
+ *   3. 有本地密码的账号还要验密码
+ * 三重确认听起来多，但这一个动作之后什么都没了。
+ */
+function bindAccountDangerZone() {
+  const exportBtn = document.querySelector('[data-action="export-all"]');
+  if (exportBtn) {
+    exportBtn.addEventListener('click', async () => {
+      exportBtn.disabled = true;
+      try {
+        const res = await fetch("/api/account/export", { headers: { Accept: "application/json" }, credentials: "same-origin" });
+        if (!res.ok) throw new Error("failed");
+        const text = await res.text();
+        const name = downloadText(text, `dread-archive-${account.user?.username || "me"}.json`, "application/json;charset=utf-8");
+        showToast(`已导出 ${name}`);
+      } catch {
+        showToast("导出失败，请重试。");
+      } finally {
+        exportBtn.disabled = false;
+      }
+    });
+  }
+
+  const form = document.querySelector("#delete-form");
+  const askBtn = document.querySelector('[data-action="ask-delete"]');
+  if (askBtn && form) {
+    askBtn.addEventListener("click", () => {
+      form.hidden = false;
+      askBtn.disabled = true;
+      document.querySelector("#delete-confirm")?.focus();
+    });
+  }
+  document.querySelector('[data-action="cancel-delete"]')?.addEventListener("click", () => {
+    if (form) form.hidden = true;
+    if (askBtn) askBtn.disabled = false;
+    const err = document.querySelector("#delete-error");
+    if (err) err.hidden = true;
+  });
+
+  form?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const err = document.querySelector("#delete-error");
+    const submit = document.querySelector("#delete-submit");
+    const confirmText = document.querySelector("#delete-confirm")?.value?.trim() || "";
+    const password = document.querySelector("#delete-password")?.value || "";
+    const fail = (msg) => {
+      if (err) {
+        err.textContent = msg;
+        err.hidden = false;
+      }
+    };
+    if (!confirmText) return fail("请输入用户名以确认。");
+    submit.disabled = true;
+    try {
+      const res = await api("/api/account", { method: "DELETE", body: { confirm: confirmText, password } });
+      if (!res.data?.ok) {
+        fail(res.data?.message || "注销失败，请检查用户名和密码。");
+        return;
+      }
+      showToast("账号已注销，正在返回首页。");
+      account.user = null;
+      window.setTimeout(() => {
+        location.href = "/";
+      }, 900);
+    } catch {
+      fail("网络异常，请重试。");
+    } finally {
+      submit.disabled = false;
+    }
+  });
+}
 function bindCasebook() {
   // 删除云端副本：后端早就有 DELETE 接口，界面一直没接，导致档案只能进不能删
   document.querySelectorAll("[data-delete-case]").forEach((button) =>
@@ -3798,7 +3895,10 @@ function renderView(viewName) {
   });
   if (viewName === "workbench") bindWorkbench();
   if (viewName === "cases") bindCasebook();
-  if (viewName === "account") bindAccount();
+  if (viewName === "account") {
+    bindAccount();
+    bindAccountDangerZone();
+  }
   if (viewName === "model") {
     document.querySelector("#settings-form").addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -3895,6 +3995,9 @@ maybeRenderShareView()
   // 把参数从地址栏去掉，避免刷新时重复提示
   window.history.replaceState({}, "", window.location.pathname);
 })();
+
+
+
 
 
 

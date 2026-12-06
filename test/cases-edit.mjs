@@ -77,7 +77,7 @@ function client() {
     } catch {
       json = null;
     }
-    return { status: res.status, json };
+    return { status: res.status, json, headers: res.headers };
   };
 }
 
@@ -278,6 +278,34 @@ console.log('== 系列链 ==');
     const otherView = await other('/api/account/summary');
     check('别人有独立总览', (otherView.json?.overview?.cases || 0) !== o.cases || otherView.json?.overview?.cases === 0, JSON.stringify(otherView.json?.overview));
   }
+  // 导出全部数据 + 注销账号
+  {
+    const ex = await owner('/api/account/export');
+    check('导出接口可用', ex.status === 200, String(ex.status));
+    check('导出是附件下载', /attachment/.test(ex.headers?.get?.('content-disposition') || ''), '无 Content-Disposition');
+
+    // 用一个一次性账号做注销：不能拿主测试账号试，删了就没了
+    const tmp = client();
+    const uname = 'del' + (Date.now() % 100000);
+    await tmp('/api/auth/register', { method: 'POST', body: { username: uname, password: 'del-pass-123' } });
+    const created = await tmp('/api/cases', { method: 'POST', body: { record } });
+    check('临时账号建了副本', created.json?.ok === true, JSON.stringify(created.json));
+
+    const wrongName = await tmp('/api/account', { method: 'DELETE', body: { confirm: 'nope', password: 'del-pass-123' } });
+    check('用户名不对不删', wrongName.status === 400 && wrongName.json?.kind === 'confirm-mismatch', JSON.stringify(wrongName.json));
+
+    const wrongPw = await tmp('/api/account', { method: 'DELETE', body: { confirm: uname, password: 'wrong-pass' } });
+    check('密码不对不删', wrongPw.status === 400 && wrongPw.json?.kind === 'bad-password', JSON.stringify(wrongPw.json));
+
+    const stillThere = await tmp('/api/account/export');
+    check('两次失败后账号还在', stillThere.status === 200 && stillThere.json?.counts?.cases === 1, JSON.stringify(stillThere.json?.counts));
+
+    const ok = await tmp('/api/account', { method: 'DELETE', body: { confirm: uname, password: 'del-pass-123' } });
+    check('确认后能注销', ok.status === 200 && ok.json?.ok === true, JSON.stringify(ok.json));
+
+    const relogin = await tmp('/api/auth/login', { method: 'POST', body: { username: uname, password: 'del-pass-123' } });
+    check('注销后登不上', relogin.status === 401 || relogin.json?.ok === false, JSON.stringify(relogin.json));
+  }
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 
 app.kill();
@@ -288,6 +316,8 @@ try {
   /* ignore */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
+
 
 
 
