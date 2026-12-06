@@ -572,8 +572,19 @@ console.log('== 套话检测 ==');
   check('套话会进内容自检', ws.some((w) => w.kind === 'cliche'), JSON.stringify(ws.map((w) => w.kind)));
   check('套话警告说清是哪些词', ws.find((w) => w.kind === 'cliche')?.message.includes('忽明忽暗'), String(ws.find((w) => w.kind === 'cliche')?.message));
 }
+console.log('== 提示词里的写作约束 ==');
+{
+  const { SYSTEM_PROMPT } = await import('../server/prompt.mjs');
+  check('禁排比与反转句式', SYSTEM_PROMPT.includes('排比堆砌') && SYSTEM_PROMPT.includes('不是 X，只有 Y'));
+  check('有套话词表', SYSTEM_PROMPT.includes('头痛欲裂') && SYSTEM_PROMPT.includes('诡异的微笑'));
+  check('难度越高越克制', SYSTEM_PROMPT.includes('难度越高越要克制'));
+  check('解释要落在世界内部', SYSTEM_PROMPT.includes('解释要落在世界内部'));
+  check('禁外部科幻解释', SYSTEM_PROMPT.includes('外星文明') && SYSTEM_PROMPT.includes('数据流'));
+  check('禁引用规矩编号', SYSTEM_PROMPT.includes('引用规矩不要写编号'));
+}
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 process.exit(fail === 0 ? 0 : 1);
+
 
 
 
