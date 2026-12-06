@@ -329,6 +329,27 @@ console.log('== 点「开始生成」 ==');
   check('隐藏真相有内容', truth.length > 20, truth.slice(0, 20));
 }
 
+console.log('== 复制档案要带全实体 ==');
+{
+  // 拦截剪贴板，检查复制出去的文本内容
+  await evaluate(`(() => {
+    window.__copied = "";
+    const orig = navigator.clipboard.writeText.bind(navigator.clipboard);
+    navigator.clipboard.writeText = async (text) => { window.__copied = text; return orig(text).catch(() => {}); };
+    return true;
+  })()`);
+  await evaluate(`document.querySelector('[data-action="copy"]').click()`);
+  // 复制是异步的：等它真的写进去，别用固定 sleep 赌
+  const copied = await waitFor(
+    '复制内容写入',
+    () => evaluate(`(window.__copied || '').length > 200 ? window.__copied : ''`),
+    10000
+  );
+  check('复制内容包含实体段', /异常实体/.test(copied), copied.slice(0, 120));
+  check('复制内容包含破绽', /破绽/.test(copied), "无破绽");
+  check('复制内容包含规则', /入场须知/.test(copied), "无规则");
+}
+
 console.log('== 收藏 ==');
 {
   await evaluate(`document.querySelector('[data-action="save"]').click()`);
@@ -836,6 +857,9 @@ try {
   /* 占用中就算了，临时目录系统会清 */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
+
+
 
 
 

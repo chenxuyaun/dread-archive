@@ -3110,6 +3110,17 @@ async function copyCurrentRecord() {
   lines.push(`副本遗产：${record.reward}`);
   lines.push(`副本代价：${record.cost}`);
 
+  // 实体（怪物）以前漏在复制内容外：开团的人拿不到怪物描述，等于少半份档案
+  if (Array.isArray(record.entities) && record.entities.length) {
+    lines.push("", "异常实体：");
+    record.entities.forEach((item, index) => {
+      lines.push(`【${index + 1}】${item.name}`);
+      if (item.form) lines.push(`  外形：${item.form}`);
+      if (item.behavior) lines.push(`  行为：${item.behavior}`);
+      if (item.tell) lines.push(`  破绽：${item.tell}`);
+    });
+  }
+
   if (Array.isArray(record.endings) && record.endings.length) {
     lines.push("", "结局分支：");
     record.endings.forEach((item, index) => {
