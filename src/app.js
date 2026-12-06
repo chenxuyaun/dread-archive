@@ -2728,7 +2728,7 @@ function previewMarkup(record = currentRecord, options = {}) {
       <div class="preview-actions">${
         share
           ? `<button class="button-primary" type="button" data-action="play">${icon("pulse")}试玩这份副本</button><a class="plain-button" href="/">${icon("seed")}我也要做一个</a><span class="shared-note">只读分享 · 由 ${esc(options.ownerName || "匿名")} 创建${options.popularity?.plays ? ` · 已被玩 ${options.popularity.plays} 次` : ""}</span>`
-          : `<button class="plain-button" type="button" data-action="play">${icon("pulse")}试玩</button><button class="plain-button" type="button" data-action="toggle-details">${icon("file")}查看详情</button><button class="plain-button" type="button" data-action="edit">${icon("book")}编辑</button><button class="button-secondary" type="button" data-action="save" aria-pressed="${saved}">${icon("bookmark")}${saved ? "已收藏" : "收藏副本"}</button><button class="plain-button" type="button" data-action="share">${icon("link")}分享链接</button><button class="plain-button" type="button" data-action="copy">${icon("file")}复制档案</button>`
+          : `<button class="plain-button" type="button" data-action="play">${icon("pulse")}试玩</button><button class="plain-button" type="button" data-action="toggle-details">${icon("file")}查看详情</button><button class="plain-button" type="button" data-action="edit">${icon("book")}编辑</button><button class="button-secondary" type="button" data-action="save" aria-pressed="${saved}">${icon("bookmark")}${saved ? "已收藏" : "收藏副本"}</button><button class="plain-button" type="button" data-action="share">${icon("link")}分享链接</button><button class="plain-button" type="button" data-action="copy">${icon("file")}复制档案</button><button class="plain-button" type="button" data-action="download">${icon("file")}导出文件</button>`
       }</div>
       <details class="archive-detail"><summary>规则档案 · 结局与副本遗产</summary><section class="rule-block" aria-labelledby="rules-title"><div class="subhead-row"><h3 id="rules-title">入场须知</h3><small>RULES / 0${record.rules.length}</small></div><ol class="rule-list" id="rule-list">${record.rules.map((rule, index) => `<li><span class="rule-index">0${index + 1}</span><span class="rule-text">${esc(rule)}</span><span class="rule-marker">●</span></li>`).join("")}</ol></section><div id="case-endings">${endingsMarkup(record.endings)}</div><div class="preview-bottom"><div class="file-block"><h3>副本遗产</h3><p id="case-reward">${esc(record.reward)}</p></div><div class="file-block"><h3>副本代价</h3><p id="case-cost">${esc(record.cost)}</p></div></div></details>
     </div>
@@ -3176,6 +3176,7 @@ function bindWorkbench() {
   });
   root.querySelectorAll('[data-action="save"]').forEach((button) => button.addEventListener("click", saveCurrentRecord));
   root.querySelectorAll('[data-action="copy"]').forEach((button) => button.addEventListener("click", copyCurrentRecord));
+  root.querySelectorAll('[data-action="download"]').forEach((button) => button.addEventListener("click", () => downloadCurrentRecord("md")));
   // 配图：手动补画/重画。自动那一轮在生成成功后触发。
   root.querySelectorAll('[data-action="illustrate"]').forEach((button) =>
     button.addEventListener("click", () => {
@@ -3309,8 +3310,13 @@ function saveCurrentRecord() {
   }
 }
 
-async function copyCurrentRecord() {
-  const record = currentRecord;
+/**
+ * 把一份副本拼成可复制的纯文本。
+ *
+ * 抽成独立函数是因为「复制档案」和「导出文件」要用同一份内容——
+ * 各写一份迟早漂移，改了这边忘了那边。
+ */
+function recordToText(record) {
   const lines = [
     `# ${record.title}`,
     `档案编号：${record.id}`,
@@ -3361,13 +3367,44 @@ async function copyCurrentRecord() {
     });
   }
 
-  const text = lines.join("\n");
+  return lines.join("\n");
+}
+
+async function copyCurrentRecord() {
+  const text = recordToText(currentRecord);
   try {
     await navigator.clipboard.writeText(text);
     showToast("完整副本档案已复制。");
   } catch {
     showToast("浏览器未开放剪贴板权限，请手动选中档案内容。");
   }
+}
+
+/**
+ * 导出成文件。
+ *
+ * 用 Blob + 临时 a 标签，不经过服务端——不占额度、不需要登录、离线也能导。
+ * 默认 .md：贴进笔记、Issue、wiki 都是现成排版；开团前想直接念，
+ * 用任意编辑器打开就行，所以没有再单独做 .txt 按钮（多一个按钮反而难选）。
+ */
+function downloadCurrentRecord(format = "md") {
+  const record = currentRecord;
+  if (!record) return;
+  const text = recordToText(record);
+  const isMarkdown = format === "md";
+  const safeTitle = String(record.title || "副本").replace(/[\\/:*?"<>|]/g, "").slice(0, 40);
+
+  const blob = new Blob([isMarkdown ? text : text], { type: isMarkdown ? "text/markdown;charset=utf-8" : "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${safeTitle || "副本"}.${isMarkdown ? "md" : "txt"}`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  // 立刻 revoke 在某些浏览器会让下载中断，推迟一帧更稳
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast(`已导出 ${link.download}`);
 }
 
 function bindCasebook() {
@@ -3587,6 +3624,8 @@ maybeRenderShareView()
   // 把参数从地址栏去掉，避免刷新时重复提示
   window.history.replaceState({}, "", window.location.pathname);
 })();
+
+
 
 
 

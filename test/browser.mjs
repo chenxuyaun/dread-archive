@@ -981,6 +981,29 @@ console.log('== 对比度（WCAG AA）==');
   await evaluate(`document.querySelector('[data-nav="workbench"]').click()`);
   await sleep(500);
 }
+console.log('== 导出文件 ==');
+{
+  // 截获 createObjectURL / a.click，验证确实生成了一个带文件名的下载
+  const result = await evaluate(`(() => {
+    let captured = null;
+    const origCreate = URL.createObjectURL;
+    URL.createObjectURL = (blob) => { captured = { size: blob.size, type: blob.type }; return 'blob:mock'; };
+    const origClick = HTMLAnchorElement.prototype.click;
+    let downloaded = null;
+    HTMLAnchorElement.prototype.click = function () { downloaded = this.download; };
+    const btn = document.querySelector('[data-action="download"]');
+    if (!btn) return { error: 'no-button' };
+    btn.click();
+    URL.createObjectURL = origCreate;
+    HTMLAnchorElement.prototype.click = origClick;
+    return { captured, downloaded };
+  })()`);
+
+  check('有导出按钮并能触发', !result.error, JSON.stringify(result));
+  check('导出的文件是 Markdown', result.captured && /markdown/.test(result.captured.type), JSON.stringify(result.captured));
+  check('导出内容非空', result.captured && result.captured.size > 200, String(result.captured?.size));
+  check('文件名带 .md 后缀', /\.md$/.test(result.downloaded || ''), String(result.downloaded));
+}
 console.log('== 内容自检提示 ==');
 {
   // 无警告时容器应隐藏
@@ -1032,6 +1055,7 @@ try {
   /* 占用中就算了，临时目录系统会清 */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 
 
