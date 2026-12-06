@@ -22,6 +22,7 @@ import {
   referenceRun,
   applySequence,
   replayToStep,
+  sideEffectFor,
 } from '../src/play-engine.mjs';
 import { RESOURCE_DEFAULTS, DIFFICULTY_SANITY } from '../src/play-config.mjs';
 
@@ -336,6 +337,43 @@ console.log('== 道具 ==');
   check('回放后道具数量一致', (replay.items || []).length === run.items.length, `${(replay.items || []).length} vs ${run.items.length}`);
   check('回放后资源一致', replay.sanity === run.sanity && replay.clue === run.clue && replay.time === run.time);
   check('两次回放道具完全相同', JSON.stringify(applySequence(record, seq).items) === JSON.stringify(replay.items));
+}
+
+console.log('== 抉择的代价 ==');
+{
+  check('无代价时没有副作用', sideEffectFor(0) === null, String(sideEffectFor(0)));
+  check('1-2 是轻代价', sideEffectFor(1).level === 'light' && sideEffectFor(2).level === 'light');
+  check('3-5 是明显代价', sideEffectFor(3).level === 'medium' && sideEffectFor(5).level === 'medium');
+  check('6 以上是沉重代价', sideEffectFor(6).level === 'heavy' && sideEffectFor(20).level === 'heavy');
+
+  // 强闯 +2，铤而走险 +1
+  let run = createRun(record);
+  check('开局代价为 0', run.cost === 0, String(run.cost));
+  run = applyChoice(run, 'force');
+  check('强闯加 2 点代价', run.cost === 2, String(run.cost));
+  run = applyChoice(run, 'bold');
+  check('铤而走险加 1 点代价', run.cost === 3, String(run.cost));
+
+  // 观察与守规矩不产生代价
+  const clean = applyChoice(applyChoice(createRun(record), 'observe'), 'follow');
+  check('观察与守规矩不加代价', clean.cost === 0, String(clean.cost));
+
+  // 一路强闯到失败：结局带沉重副作用
+  let doomed = createRun(record);
+  for (let i = 0; i < 12 && doomed.status === 'playing'; i += 1) doomed = applyChoice(doomed, 'force');
+  check('强闯会失败', doomed.status === 'ended' && doomed.endingKind === 'lost', doomed.endingKind);
+  check('失败也带副作用', Boolean(doomed.sideEffect), JSON.stringify(doomed.sideEffect));
+  check('代价写进日志', doomed.log.some((l) => l.kind === 'cost'), '缺少 cost 日志');
+
+  // 全程谨慎：零代价，没有副作用
+  let carefulRun = createRun(record);
+  for (let i = 0; i < 3; i += 1) carefulRun = applyChoice(carefulRun, 'careful');
+  check('谨慎不加代价', carefulRun.cost === 0, String(carefulRun.cost));
+
+  // 回放：代价与副作用必须完全复现
+  const replay = applySequence(record, doomed.choicesMade);
+  check('回放后代价一致', replay.cost === doomed.cost, `${replay.cost} vs ${doomed.cost}`);
+  check('回放后副作用一致', JSON.stringify(replay.sideEffect) === JSON.stringify(doomed.sideEffect));
 }
 
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);

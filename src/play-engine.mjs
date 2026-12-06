@@ -101,6 +101,8 @@ export function createRun(record, options = {}) {
     choicesMade: [],
     // 场景里捡到的东西：只影响资源，不改结局判定，保证回放可复现
     items: [],
+    // 抉择的代价累积：冒进和强闯都会加代价，最后落成一条副作用
+    cost: 0,
   };
   run.log.push({ kind: 'start', text: `你踏进「${record?.title || '副本'}」。理智 ${startSanity}，时间 ${run.time}。` });
   return run;
@@ -207,6 +209,8 @@ export function applyChoice(run, actionId) {
     }
   } else if (actionId === 'force') {
     next.sanity = clamp(next.sanity - 2, 0, next.sanityMax);
+    // 强闯是最重的代价：不看清就撞，账最后一起算
+    next.cost = clamp((next.cost || 0) + 2, 0, 99);
     next.log.push({ kind: 'bad', text: `你不等想明白就冲了过去，心跳得厉害。（理智 ${next.sanity}）` });
   } else if (actionId === 'careful') {
     // 方向性选择：这一次的取舍会一路影响最后落到哪个结局
@@ -222,6 +226,7 @@ export function applyChoice(run, actionId) {
     next.stance = (next.stance || 0) - 1;
     // 时间不减，但理智要自己扣：通用分支只处理 time/clue，sanity 一律在分支里算
     next.sanity = clamp(next.sanity - 1, 0, next.sanityMax);
+    next.cost = clamp((next.cost || 0) + 1, 0, 99);
     next.log.push({ kind: 'bad', text: `你押了一把，换回一点线索。（理智 ${next.sanity}，线索 ${next.clue}）` });
   } else if (actionId === 'useItem') {
     if (!next.items.length) {
@@ -256,6 +261,20 @@ export function applyChoice(run, actionId) {
     return finish(next, 'out-of-time');
   }
   return next;
+}
+
+/**
+ * 代价的落点：这一路你欠下的东西，最后会留下什么。
+ *
+ * 不影响结局档位（那是线索决定的），只影响"离开时身上多了什么"。
+ * 这样选择和结果之间多一层：同一个结局，因为走法不同，收尾也不一样。
+ */
+export function sideEffectFor(cost = 0) {
+  const n = Math.max(0, Number(cost) || 0);
+  if (n === 0) return null;
+  if (n <= 2) return { level: 'light', text: '代价较轻：事后只是有点恍惚，像是少睡了一夜。' };
+  if (n <= 5) return { level: 'medium', text: '代价明显：你记得每一步，却记不清自己当时为什么那么做。' };
+  return { level: 'heavy', text: '代价沉重：有些东西被留在了里面，再也找不回来。' };
 }
 
 /** 结算：把结局对到 record.endings 上 */
@@ -293,6 +312,7 @@ function finish(run, reason) {
     status: 'ended',
     endingKind: kind,
     ending,
+    sideEffect: sideEffectFor(run.cost || 0),
     log: [
       ...run.log,
       {
@@ -301,6 +321,9 @@ function finish(run, reason) {
           stance > 0 ? `谨慎 +${stance}` : stance < 0 ? `冒进 ${stance}` : '中立'
         }）`,
       },
+      ...(sideEffectFor(run.cost || 0)
+        ? [{ kind: 'cost', text: `代价 ${run.cost}：${sideEffectFor(run.cost || 0).text}` }]
+        : []),
     ],
   };
 }

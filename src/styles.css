@@ -2253,3 +2253,18 @@ body[data-share-mode="true"] .preview-panel {
   background: rgba(30,42,46,.6);
   color: #c7d6da; font: 11px var(--serif);
 }
+
+/* 结局屏：代价 */
+.play-side-effect {
+  display: flex; align-items: flex-start; gap: 8px;
+  margin: 12px 0 0; padding: 9px 12px;
+  border-left: 2px solid rgba(150,110,60,.7);
+  background: rgba(40,28,16,.45);
+  color: #cfb489; font: 12px/1.7 var(--serif);
+}
+.play-side-effect span {
+  flex: none; display: inline-flex; align-items: center; gap: 4px;
+  color: #a98d5f; font: 9.5px var(--mono); letter-spacing: .1em;
+}
+.play-side-effect span svg { width: 11px; height: 11px; }
+.play-side-effect[data-level="heavy"] { border-left-color: #b45a4a; background: rgba(52,20,16,.5); color: #dda79b; }

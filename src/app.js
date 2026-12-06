@@ -1551,6 +1551,7 @@ function playView() {
       <h2>${esc(run.ending?.title || "副本结束")}</h2>
       ${run.ending?.condition ? `<p class="play-ending-cond">达成条件：${esc(run.ending.condition)}</p>` : ""}
       ${run.ending?.text ? `<p class="play-ending-text">${esc(run.ending.text)}</p>` : ""}
+      ${run.sideEffect ? `<p class="play-side-effect" data-level="${esc(run.sideEffect.level)}"><span>${icon("seed")}代价</span>${esc(run.sideEffect.text)}</p>` : ""}
       ${run.record.truth ? `<div class="play-truth"><strong>隐藏真相</strong><p>${esc(run.record.truth)}</p></div>` : ""}
       <p class="play-record" id="play-record">${esc(playRecordText())}</p>
       ${bestLineText() ? `<p class="play-best">${esc(bestLineText())}</p>` : ""}

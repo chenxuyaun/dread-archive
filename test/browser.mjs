@@ -517,6 +517,11 @@ console.log('== 试玩：有状态、有资源、会失败 ==');
   check('会失败（理智归零）', ended === 'lost', String(ended));
   check('结算显示结局标题', Boolean(await evaluate(`document.querySelector(".play-ending h2")?.textContent`)), '');
 
+  // 一路强闯会累积代价，结算屏要把它写出来
+  const costLine = await evaluate(`document.querySelector(".play-side-effect")?.textContent || ""`);
+  check('结算屏显示代价', /代价/.test(costLine), costLine);
+  check('代价有等级', Boolean(await evaluate(`document.querySelector(".play-side-effect")?.dataset.level`)));
+
   // 结局收集：结算屏要有格子（未登录/未存档时全是锁定态）
   const collection = await evaluate(`(() => {
     const grid = document.querySelector("#play-collection .ending-grid");
