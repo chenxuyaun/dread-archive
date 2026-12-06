@@ -1918,3 +1918,44 @@ body[data-share-mode="true"] .preview-panel {
 .play-next .small-link { display: inline-flex; align-items: center; gap: 5px; color: #b98b86; font-size: 11.5px; }
 .play-next .small-link:hover { color: #e0b1a8; }
 .play-next .small-link svg { width: 13px; height: 13px; }
+
+/* ══════════════════════════════════════════════════════════════════════
+   首次访问引导
+   ══════════════════════════════════════════════════════════════════════ */
+
+.welcome-mask {
+  position: fixed; inset: 0; z-index: 60;
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px;
+  background: rgba(4,3,5,.82);
+  backdrop-filter: blur(6px);
+  animation: welcome-fade .22s ease;
+}
+@keyframes welcome-fade { from { opacity: 0 } to { opacity: 1 } }
+
+.welcome-card {
+  position: relative;
+  width: min(560px, 100%);
+  max-height: 92vh; overflow-y: auto;
+  padding: 26px 28px 22px;
+  border: 1px solid rgba(163,57,62,.75);
+  background: linear-gradient(150deg, rgba(26,20,23,.99), rgba(11,10,13,.99));
+  box-shadow: 0 30px 70px rgba(0,0,0,.7), inset 0 0 40px rgba(77,21,26,.16);
+}
+.welcome-card::before { content: ""; position: absolute; inset: 5px; border: 1px solid rgba(177,69,74,.18); pointer-events: none; }
+.welcome-kicker { margin: 0 0 8px; color: #c56869; font: 10px var(--mono); letter-spacing: .22em; }
+.welcome-card h2 { margin: 0 0 18px; color: #f2e7e2; font: 500 22px/1.35 var(--serif); letter-spacing: .02em; }
+.welcome-list { margin: 0 0 20px; padding: 0; list-style: none; display: grid; gap: 14px; }
+.welcome-list li { display: grid; grid-template-columns: 34px minmax(0,1fr); gap: 12px; }
+.welcome-num { color: #b34a4d; font: 12px var(--mono); letter-spacing: .08em; padding-top: 2px; }
+.welcome-list strong { display: block; margin-bottom: 3px; color: #e6d6d0; font: 500 14px var(--serif); }
+.welcome-list p { margin: 0; color: #9c8f8d; font: 12px/1.7 var(--serif); }
+.welcome-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.welcome-actions .button-primary { width: auto !important; min-width: 150px; }
+.welcome-foot { margin: 14px 0 0; color: #776c6b; font: 10px var(--mono); }
+
+@media (max-width: 560px) {
+  .welcome-card { padding: 20px 18px 18px; }
+  .welcome-card h2 { font-size: 19px; }
+  .welcome-actions .button-primary { width: 100% !important; }
+}

@@ -278,6 +278,8 @@ let toastTimer;
 const GENERATE_TIMEOUT_MS = 320000; // 略大于服务端上游超时（默认 300s）
 const HISTORY_KEY = "qilu-history";
 const SAVED_KEY = "qilu-saved-cases";
+/** 首次访问引导：看过就记一笔，不再打扰 */
+const WELCOME_KEY = "qilu-welcomed";
 const HISTORY_LIMIT = 30;
 
 /** ready=null 未探测 / true 已接入 / false 演示模式 */
@@ -751,6 +753,70 @@ async function startDailyPlay() {
 /** 键位切换时清掉每日上下文 */
 function clearsDailyContext() {
   challengeDay = null;
+}
+
+/* ─────────────────────────────────────────── 首次访问引导 ───────────── */
+
+function welcomedBefore() {
+  try {
+    return localStorage.getItem(WELCOME_KEY) === "1";
+  } catch {
+    // 隐私模式下读不到，就当作看过了，别一直弹
+    return true;
+  }
+}
+
+function markWelcomed() {
+  try {
+    localStorage.setItem(WELCOME_KEY, "1");
+  } catch {
+    /* ignore */
+  }
+}
+
+function welcomeMarkup() {
+  return `<div class="welcome-mask" id="welcome-mask" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
+    <section class="welcome-card">
+      <p class="welcome-kicker">THE DREAD ARCHIVE</p>
+      <h2 id="welcome-title">这站不只是"生成一段文字"</h2>
+      <ul class="welcome-list">
+        <li><span class="welcome-num">01</span><div><strong>生成副本档案</strong><p>选几个参数，拿到入场规则、异常机制、怪物、多结局——能直接开团。</p></div></li>
+        <li><span class="welcome-num">02</span><div><strong>配图与试玩</strong><p>给场景和怪物配图；然后亲手玩一遍，理智/时间/线索三条资源，选错会输。</p></div></li>
+        <li><span class="welcome-num">03</span><div><strong>记录与每日副本</strong><p>每局都会记下来，可回放、可收集结局；每天还有一份全站共玩的挑战。</p></div></li>
+      </ul>
+      <div class="welcome-actions">
+        <button class="button-primary" type="button" data-welcome="start">先随便看看</button>
+        <button class="plain-button" type="button" data-welcome="daily">直接挑战今日副本</button>
+      </div>
+      <p class="welcome-foot">不需要注册也能生成和试玩。</p>
+    </section>
+  </div>`;
+}
+
+function openWelcome() {
+  if (welcomedBefore()) return;
+  if (document.querySelector("#welcome-mask")) return;
+  document.body.insertAdjacentHTML("beforeend", welcomeMarkup());
+  const mask = document.querySelector("#welcome-mask");
+  mask?.addEventListener("click", (event) => {
+    const action = event.target.closest("[data-welcome]")?.dataset.welcome;
+    if (!action) {
+      // 点击遮罩空白也算"看过了"，但别误伤卡片内部
+      if (event.target === mask) closeWelcome();
+      return;
+    }
+    if (action === "daily") {
+      closeWelcome();
+      startDailyPlay();
+      return;
+    }
+    closeWelcome();
+  });
+}
+
+function closeWelcome() {
+  markWelcomed();
+  document.querySelector("#welcome-mask")?.remove();
 }
 
 /* ─────────────────────────────────────────── 试玩（有状态解谜）──────── */
@@ -3296,6 +3362,9 @@ maybeRenderShareView()
       reflectServiceState();
     });
 
+    // 非分享页：首次访问的人先知道这站还能干什么，看过的不会再弹
+    openWelcome();
+
     /**
      * 再拉一次账号态。账号接口失败不该让页面按"未登录"锁死功能，
      * 失败只是回落成游客态，界面照常可用。
@@ -3332,6 +3401,7 @@ maybeRenderShareView()
   // 把参数从地址栏去掉，避免刷新时重复提示
   window.history.replaceState({}, "", window.location.pathname);
 })();
+
 
 
 

@@ -545,6 +545,7 @@ console.log('== 分享链接 ==');
     };
   })()`);
   check('进入只读分享模式', shareMode.mode === true, JSON.stringify(shareMode));
+  check('分享页不弹首次引导', (await evaluate(`!document.querySelector('#welcome-mask')`)) === true);
   check('侧栏被收起', shareMode.sidebarHidden === true, JSON.stringify(shareMode));
   check('没有收藏按钮', shareMode.hasSave === false);
   check('没有再次分享按钮', shareMode.hasShare === false);
@@ -679,6 +680,7 @@ try {
   /* ignore */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 
 

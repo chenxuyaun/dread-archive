@@ -178,6 +178,19 @@ await send('Page.enable');
 
 /* ─────────────────────────────────────── 验收 ───────────────────────── */
 
+console.log('== 首次访问引导 ==');
+{
+  const shown = await waitFor('引导出现', () => evaluate(`Boolean(document.querySelector('#welcome-mask'))`), 15000);
+  check('首次访问弹出引导', shown === true);
+  const text = await evaluate(`document.querySelector('#welcome-title')?.textContent || ''`);
+  check('引导说明这站能做什么', /生成|试玩/.test(text), text);
+  await evaluate(`document.querySelector('[data-welcome="start"]').click()`);
+  await sleep(400);
+  check('能关掉引导', (await evaluate(`!document.querySelector('#welcome-mask')`)) === true);
+  const remembered = await evaluate(`localStorage.getItem('qilu-welcomed')`);
+  check('关掉后记住已看过', remembered === '1', String(remembered));
+}
+
 console.log('== 页面加载 ==');
 {
   await waitFor('界面渲染出生成按钮', () => evaluate(`!!document.querySelector("#generate-button")`));
@@ -826,7 +839,11 @@ console.log('== 演示模式：没有模型服务时的回退 ==');
 
   // 回到带服务的实例，确认后续断言环境干净
   await send('Page.navigate', { url: `http://127.0.0.1:${APP_PORT}/` });
-  await sleep(800);
+  await sleep(1200);
+
+  // 同一浏览器已经看过引导，重新加载不该再弹
+  const noRepeat = await evaluate(`Boolean(document.querySelector("#welcome-mask"))`);
+  check('刷新后不再弹引导', noRepeat === false, String(noRepeat));
 }
 
 console.log('== 页面无 JS 异常 ==');
@@ -857,6 +874,7 @@ try {
   /* 占用中就算了，临时目录系统会清 */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 
 
