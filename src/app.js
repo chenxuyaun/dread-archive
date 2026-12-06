@@ -631,6 +631,8 @@ function openEditSheet() {
 
 function closeEditSheet() {
   document.querySelector("#edit-sheet")?.remove();
+  // 抽屉关掉后焦点回到「编辑」按钮，不然键盘用户会掉回 body
+  document.querySelector('[data-action="edit"]')?.focus();
 }
 
 async function saveEdit() {
@@ -755,6 +757,51 @@ function clearsDailyContext() {
   challengeDay = null;
 }
 
+/**
+ * 弹层的通用键盘行为：Esc 关闭、Tab 在弹层内循环。
+ *
+ * 只对 role=dialog 生效。不这么做的话，键盘用户 Tab 会跑到背后的页面上，
+ * 视觉上却还停在弹层里，完全迷失。
+ */
+function trapDialogKeys(event, container, onClose) {
+  if (!container) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    onClose();
+    return;
+  }
+  if (event.key !== "Tab") return;
+
+  const focusables = Array.from(
+    container.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')
+  ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+  if (!focusables.length) return;
+
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  const active = document.activeElement;
+
+  if (event.shiftKey && (active === first || !container.contains(active))) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && (active === last || !container.contains(active))) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+document.addEventListener("keydown", (event) => {
+  const welcome = document.querySelector("#welcome-mask");
+  if (welcome) {
+    trapDialogKeys(event, welcome, closeWelcome);
+    return;
+  }
+  const sheet = document.querySelector("#edit-sheet");
+  if (sheet && !document.querySelector("#welcome-mask")) {
+    trapDialogKeys(event, sheet, closeEditSheet);
+  }
+});
+
 /* ─────────────────────────────────────────── 首次访问引导 ───────────── */
 
 function welcomedBefore() {
@@ -798,6 +845,8 @@ function openWelcome() {
   if (document.querySelector("#welcome-mask")) return;
   document.body.insertAdjacentHTML("beforeend", welcomeMarkup());
   const mask = document.querySelector("#welcome-mask");
+  // 焦点送进弹层：键盘用户不该还停在背后的页面上
+  mask?.querySelector("[data-welcome]")?.focus();
   mask?.addEventListener("click", (event) => {
     const action = event.target.closest("[data-welcome]")?.dataset.welcome;
     if (!action) {
@@ -817,6 +866,8 @@ function openWelcome() {
 function closeWelcome() {
   markWelcomed();
   document.querySelector("#welcome-mask")?.remove();
+  // 焦点回到导航，别让它掉到 body 上
+  document.querySelector('.nav-item[data-nav="workbench"]')?.focus();
 }
 
 /* ─────────────────────────────────────────── 试玩（有状态解谜）──────── */
@@ -3284,11 +3335,30 @@ function renderView(viewName) {
     playbook: playbookView,
   };
   const view = views[viewName] || views.workbench;
+  // 记住是哪个导航按钮触发的切换：渲染完要把焦点放回导航，不然键盘用户会掉到 body 上
+  const triggeredByNav = document.activeElement?.closest?.("[data-nav]") || null;
+  const activeNavName = triggeredByNav?.dataset?.nav || null;
+
   root.innerHTML = view();
   root.dataset.currentView = viewName;
   document.body.dataset.currentView = viewName;
   // 切视图回到顶部：从试玩/档案库回来时，页面还停在上一个视图的滚动位置会很难受
   window.scrollTo({ top: 0, behavior: "instant" });
+
+  /**
+   * 焦点管理。
+   *
+   * 整棵 DOM 被换掉之后，原来的焦点节点已经不存在，浏览器会把焦点丢回 body。
+   * 键盘用户这时按 Tab 会从头开始，等于每次切页都要重走一遍导航。
+   * 所以：从导航点进来的，焦点还给导航；其它情况送到主内容容器，
+   * 让 Tab 从这个视图的第一站开始。
+   */
+  if (activeNavName && viewName !== "workbench") {
+    const sameNav = document.querySelector(`.nav-item[data-nav="${viewName}"]`);
+    if (sameNav) sameNav.focus();
+  } else if (viewName !== "workbench") {
+    root.focus({ preventScroll: true });
+  }
   // 工作台要顺带拉一次今日副本的全站战况（失败不影响页面）
   if (viewName === "workbench") {
     loadDailyStats();
@@ -3401,6 +3471,7 @@ maybeRenderShareView()
   // 把参数从地址栏去掉，避免刷新时重复提示
   window.history.replaceState({}, "", window.location.pathname);
 })();
+
 
 
 

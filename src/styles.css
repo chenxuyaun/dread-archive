@@ -1959,3 +1959,31 @@ body[data-share-mode="true"] .preview-panel {
   .welcome-card h2 { font-size: 19px; }
   .welcome-actions .button-primary { width: 100% !important; }
 }
+
+/* ══════════════════════════════════════════════════════════════════════
+   键盘可达性
+   ══════════════════════════════════════════════════════════════════════ */
+
+/* 全局焦点环：深色底上要足够亮，否则键盘用户看不出自己在哪 */
+:where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid #e08a7f;
+  outline-offset: 2px;
+}
+/* 导航与卡片本来就有边框，焦点环往外一点避免糊在一起 */
+.nav-item:focus-visible { outline-offset: -2px; }
+.library-card:focus-within { border-color: #b8484b; }
+
+/* 主内容容器可聚焦（切视图后把焦点送到这里），但不该出现焦点框 */
+#view-root:focus { outline: none; }
+#view-root:focus-visible { outline: none; }
+
+/* 跳转链接：Tab 第一下就能跳过导航直达内容 */
+.skip-link {
+  position: absolute; left: 8px; top: -48px; z-index: 70;
+  padding: 8px 14px;
+  border: 1px solid #b8484b;
+  background: #17090c; color: #f0d8d3;
+  font: 12px var(--mono); text-decoration: none;
+  transition: top .16s ease;
+}
+.skip-link:focus { top: 8px; }

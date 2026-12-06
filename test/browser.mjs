@@ -189,6 +189,25 @@ console.log('== 首次访问引导 ==');
   check('能关掉引导', (await evaluate(`!document.querySelector('#welcome-mask')`)) === true);
   const remembered = await evaluate(`localStorage.getItem('qilu-welcomed')`);
   check('关掉后记住已看过', remembered === '1', String(remembered));
+
+  // 焦点行为：弹层打开时焦点在里面，关掉后回到导航
+  await evaluate(`localStorage.removeItem('qilu-welcomed')`);
+  await evaluate(`location.reload()`);
+  await sleep(2500);
+  const focusInDialog = await waitFor('弹层再次出现', () => evaluate(`(() => {
+    const mask = document.querySelector('#welcome-mask');
+    if (!mask) return null;
+    return mask.contains(document.activeElement) ? 'inside' : 'outside';
+  })()`), 10000);
+  check('弹层打开时焦点在弹层内', focusInDialog === 'inside', String(focusInDialog));
+
+  // Esc 关闭
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await sleep(500);
+  check('Esc 能关掉引导', (await evaluate(`!document.querySelector('#welcome-mask')`)) === true);
+  const focusBack = await evaluate(`document.activeElement?.dataset?.nav || document.activeElement?.tagName`);
+  check('关掉后焦点回到导航', String(focusBack).length > 0 && focusBack !== 'BODY', String(focusBack));
 }
 
 console.log('== 页面加载 ==');
@@ -874,6 +893,7 @@ try {
   /* 占用中就算了，临时目录系统会清 */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 
 
