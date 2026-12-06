@@ -568,6 +568,98 @@ export function updateCaseForUser(caseKey, userId, record) {
 }
 
 /**
+ * 导入一份导出文件。
+ *
+ * 关键点：
+ *   - 副本 key 全部重新生成，用 keyMap 把导出的 parentKey 映射到新 key，
+ *     否则导入进来的系列会指向旧的（别人的/不存在的）key
+ *   - 整个导入包在一个事务里：中途出错就回滚，不留半份数据
+ *   - 每日挑战的对局跳过——那是全站同一天的记录，导进来会污染当日榜单
+ */
+export function importUserData(userId, payload) {
+  const db = getDb();
+  if (!payload || typeof payload !== 'object') return { ok: false, kind: 'badinput' };
+
+  const cases = Array.isArray(payload.cases) ? payload.cases.slice(0, 300) : [];
+  const plays = Array.isArray(payload.plays) ? payload.plays.slice(0, 2000) : [];
+  const keyMap = new Map();
+  let casesImported = 0;
+  let playsImported = 0;
+  let skipped = 0;
+
+  db.exec('BEGIN');
+  try {
+    for (const item of cases) {
+      const record = item?.record;
+      if (!record || typeof record !== 'object' || !record.title) {
+        skipped += 1;
+        continue;
+      }
+      const newKey = uuid();
+      keyMap.set(String(item.caseKey || newKey), newKey);
+      insertCase({ caseKey: newKey, userId, record, parentKey: null });
+      casesImported += 1;
+    }
+
+    // 第二遍补父链与系列名：此时所有新 key 都已生成
+    for (const item of cases) {
+      const newKey = keyMap.get(String(item.caseKey));
+      if (!newKey) continue;
+      const parent = item.parentKey ? keyMap.get(String(item.parentKey)) : null;
+      if (parent) {
+        db.prepare('UPDATE cases SET parent_key = ? WHERE case_key = ? AND user_id = ?').run(parent, newKey, userId);
+      }
+      if (item.seriesName) {
+        db.prepare('UPDATE cases SET series_name = ? WHERE case_key = ? AND user_id = ?').run(
+          String(item.seriesName).slice(0, 40),
+          newKey,
+          userId
+        );
+      }
+    }
+
+    for (const play of plays) {
+      if (!play || !play.endingKind) {
+        skipped += 1;
+        continue;
+      }
+      // 每日挑战不导：那是全站共享的那一天，导进来会让当天榜单重复计数
+      if (play.challengeDay) {
+        skipped += 1;
+        continue;
+      }
+      const mappedCase = play.caseKey ? keyMap.get(String(play.caseKey)) : null;
+      if (play.caseKey && !mappedCase) {
+        skipped += 1;
+        continue;
+      }
+      insertPlay({
+        userId,
+        caseKey: mappedCase || null,
+        recordId: play.recordId,
+        title: play.title,
+        difficulty: play.difficulty,
+        choices: Array.isArray(play.choices) ? play.choices : [],
+        turns: Number(play.turns) || 0,
+        clue: Number(play.clue) || 0,
+        sanity: Number(play.sanity) || 0,
+        timeLeft: Number(play.timeLeft) || 0,
+        endingKind: play.endingKind,
+        endingTitle: play.endingTitle,
+      });
+      playsImported += 1;
+    }
+
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  return { ok: true, casesImported, playsImported, skipped };
+}
+
+/**
  * 删除一份副本。
  *
  * 两件事必须在删行之前做完，否则数据就烂了：
@@ -1087,7 +1179,22 @@ export function exportUserData(userId) {
   const plays = db
     .prepare('SELECT * FROM plays WHERE user_id = ? ORDER BY created_at ASC')
     .all(userId)
-    .map((row) => ({ ...row, choices: safeJson(row.choices) }));
+    .map((row) => ({
+      // 导出格式用 camelCase：这是给人和别的程序读的，不该把库里的列名直接漏出去
+      caseKey: row.case_key,
+      recordId: row.record_id,
+      title: row.title,
+      difficulty: row.difficulty,
+      choices: safeJson(row.choices),
+      turns: row.turns,
+      clue: row.clue,
+      sanity: row.sanity,
+      timeLeft: row.time_left,
+      endingKind: row.ending_kind,
+      endingTitle: row.ending_title,
+      challengeDay: row.challenge_day,
+      createdAt: row.created_at,
+    }));
 
   const images = db
     .prepare(

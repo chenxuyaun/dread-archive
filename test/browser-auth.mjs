@@ -669,6 +669,41 @@ console.log('== 分享链接 ==');
     check('注销前列出会失去什么', impact.visible === true && impact.text.includes('将失去：'), JSON.stringify(impact));
     check('清单里有具体数量', /\d+\s*份副本/.test(impact.text), impact.text);
     check('提供先导出的出口', impact.btnVisible === true, JSON.stringify(impact));
+
+    // 导入入口：按钮 + 隐藏的文件输入
+    const importUi = await evaluate(`(() => ({
+      btn: Boolean(document.querySelector('[data-action="import-data"]')),
+      input: Boolean(document.querySelector('#import-file')),
+      accept: document.querySelector('#import-file')?.getAttribute('accept') || '',
+    }))()`);
+    check('有导入入口', importUi.btn === true && importUi.input === true, JSON.stringify(importUi));
+    check('只接受 JSON 文件', /json/.test(importUi.accept), importUi.accept);
+
+    // 真的走一遍上传：构造 File 塞进 input，触发 change，看副本数是否 +1
+    const beforeCount = await evaluate(`fetch('/api/account/summary').then(r => r.json()).then(d => d.overview.cases)`);
+    const uploaded = await evaluate(`(async () => {
+      const payload = {
+        format: 'dread-archive/v1',
+        cases: [{ record: { title: '导入进来的副本', intro: '测试', place: '钟楼废墟', rules: ['a'], entities: [], keyChoices: [], endings: [], reward: 'r', cost: 'c' } }],
+        plays: [],
+      };
+      const dt = new DataTransfer();
+      dt.items.add(new File([JSON.stringify(payload)], 'backup.json', { type: 'application/json' }));
+      const input = document.querySelector('#import-file');
+      input.files = dt.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      for (let i = 0; i < 80; i += 1) {
+        await new Promise((r) => setTimeout(r, 100));
+        const t = document.querySelector('#toast')?.textContent || '';
+        if (t.includes('已导入')) return t;
+      }
+      return document.querySelector('#toast')?.textContent || 'no-toast';
+    })()`);
+    check('上传文件能导入', /已导入/.test(uploaded), String(uploaded));
+    await sleep(800);
+    const afterCount = await evaluate(`fetch('/api/account/summary').then(r => r.json()).then(d => d.overview.cases)`);
+    check('导入后副本数增加', afterCount === beforeCount + 1, `${beforeCount} → ${afterCount}`);
+
   }
 /* ─────────────────────────────────────── 战绩册 ───────────────────── */
 
@@ -863,6 +898,8 @@ try {
   /* ignore */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
+
 
 
 

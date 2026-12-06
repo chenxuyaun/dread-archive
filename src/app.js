@@ -3178,6 +3178,8 @@ function accountView() {
           <div class="settings-card-body">
             <div class="account-actions">
               <button class="plain-button" type="button" data-action="export-all">${icon("file")}导出全部数据</button>
+              <button class="plain-button" type="button" data-action="import-data">${icon("seed")}导入数据</button>
+              <input type="file" id="import-file" accept="application/json,.json" hidden />
               <button class="plain-button danger" type="button" data-action="ask-delete">${icon("lock")}注销账号</button>
             </div>
             <div class="notice-box">导出的是一份 JSON，包含你的副本、对局、配图与分享记录。注销会删除全部内容，无法恢复。</div>
@@ -3766,6 +3768,41 @@ function bindAccountDangerZone() {
   const exportBtn = document.querySelector('[data-action="export-all"]');
   if (exportBtn) exportBtn.addEventListener("click", () => exportAllData(exportBtn));
 
+  // 导入：选文件 → 读文本 → POST，成功后刷新账号页
+  const importBtn = document.querySelector('[data-action="import-data"]');
+  const importFile = document.querySelector("#import-file");
+  if (importBtn && importFile) {
+    importBtn.addEventListener("click", () => importFile.click());
+    importFile.addEventListener("change", async () => {
+      const file = importFile.files?.[0];
+      if (!file) return;
+      importBtn.disabled = true;
+      try {
+        const text = await file.text();
+        let payload = null;
+        try {
+          payload = JSON.parse(text);
+        } catch {
+          showToast("这个文件不是合法的 JSON。");
+          return;
+        }
+        const res = await api("/api/account/import", { method: "POST", body: payload });
+        if (!res.data?.ok) {
+          showToast(res.data?.message || "导入失败。");
+          return;
+        }
+        showToast(`已导入 ${res.data.casesImported} 份副本、${res.data.playsImported} 局记录。`);
+        await syncCloudCases();
+        loadAccountOverview();
+      } catch {
+        showToast("导入失败，请重试。");
+      } finally {
+        importBtn.disabled = false;
+        importFile.value = "";
+      }
+    });
+  }
+
   // 注销前的"先导出"：导完不收表单，让用户自己决定还要不要删
   const exportBefore = document.querySelector("#export-before-delete");
   if (exportBefore) exportBefore.addEventListener("click", () => exportAllData(exportBefore));
@@ -4043,6 +4080,7 @@ maybeRenderShareView()
   // 把参数从地址栏去掉，避免刷新时重复提示
   window.history.replaceState({}, "", window.location.pathname);
 })();
+
 
 
 

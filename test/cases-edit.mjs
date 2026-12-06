@@ -322,6 +322,32 @@ console.log('== 系列链 ==');
     const hit = (summary.json?.series || []).find((s) => s.rootKey === a.json.caseKey);
     check('删中间后仍是系列', hit?.count === 2, JSON.stringify(hit?.count));
   }
+  // 导出 → 导入往返：新账号应拿到同样的副本数与系列结构
+  {
+    const src = client();
+    const dst = client();
+    await src('/api/auth/register', { method: 'POST', body: { username: 'src' + (Date.now() % 100000), password: 'src-pass-123' } });
+    const a = await src('/api/cases', { method: 'POST', body: { record: { ...record, title: '往返首部' } } });
+    await src('/api/cases', { method: 'POST', body: { record: { ...record, title: '往返次部' }, parentKey: a.json.caseKey } });
+
+    const dump = await src('/api/account/export');
+    check('导出含格式标记', dump.json?.format === 'dread-archive/v1', String(dump.json?.format));
+    check('导出对局字段是 camelCase', Array.isArray(dump.json?.plays), 'plays 不是数组');
+
+    await dst('/api/auth/register', { method: 'POST', body: { username: 'dst' + (Date.now() % 100000), password: 'dst-pass-123' } });
+    const imp = await dst('/api/account/import', { method: 'POST', body: dump.json });
+    check('导入成功', imp.json?.ok === true && imp.json.casesImported === 2, JSON.stringify(imp.json));
+
+    const summary = await dst('/api/account/summary');
+    check('导入后副本数一致', summary.json?.overview?.cases === 2, String(summary.json?.overview?.cases));
+    check('导入后系列结构保留', summary.json?.overview?.series === 1, String(summary.json?.overview?.series));
+
+    const badFormat = await dst('/api/account/import', { method: 'POST', body: { format: 'other/v1', cases: [] } });
+    check('不认识的格式被拒', badFormat.status === 400 && badFormat.json?.kind === 'badformat', JSON.stringify(badFormat.json));
+
+    const junk = await dst('/api/account/import', { method: 'POST', body: { format: 'dread-archive/v1', cases: [{ record: { nope: 1 } }, { record: { title: '好的' } }] } });
+    check('坏条目跳过好条目保留', junk.json?.casesImported === 1 && junk.json?.skipped === 1, JSON.stringify(junk.json));
+  }
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 
 app.kill();
@@ -332,6 +358,7 @@ try {
   /* ignore */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 
 

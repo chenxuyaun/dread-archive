@@ -302,8 +302,28 @@ endings[] / reward / cost / image / id / label / source / generatedAt`。
 - **导出全部数据** → `GET /api/account/export` 返回一份 JSON
   （`format: dread-archive/v1`），包含副本全文、对局记录、配图元信息、分享 token。
   **不含密码哈希、不含会话 token**——导出的是"我的内容"，不是"我的凭证"。
+- **导入数据** → `POST /api/account/import` 接受同一份 JSON，把副本与对局还原到当前账号。
 - **注销账号** → `DELETE /api/account`，三重确认：先展开表单、完整输入用户名、再验当前密码。
 
+#### 导入怎么处理 key
+
+导出的 JSON 里有旧的 `caseKey`，导入时**全部重新生成**，再用一个映射表把
+`parentKey` 指到新 key 上。不这么做的话，导入进来的系列会指向别人的（或已删除的）
+副本 key，整条链就废了。
+
+两遍处理：第一遍建所有副本（`parent_key` 先留空），第二遍按映射补父链和系列名。
+整个过程包在一个事务里，中途出错回滚，不会留半份数据。
+
+几条边界：
+
+- 单次最多 300 份副本 / 2000 局记录，防止一个超大文件把服务压死
+- `challengeDay` 不为空的对局跳过——那是全站同一天的记录，导进来会让当日榜单重复计数
+- 无效条目（缺 `record.title`、`endingKind` 缺失）跳过并计数，不整体失败
+- 返回 `{ casesImported, playsImported, skipped }`，前端据此提示
+
+顺带修了一个导出格式问题：`plays` 之前直接把数据库行 `SELECT *` 漏出去，
+字段名是 `ending_kind` 这种 snake_case。现在显式映射成 camelCase——
+导出文件是给别人读的，不该把内部列名当契约。
 注销走的是数据库级联：`cases / plays / shares / sessions` 都是
 `ON DELETE CASCADE`（且 `PRAGMA foreign_keys = ON`），删 `users` 一行即清空。
 配图文件不在库里，先收集路径再删行，最后逐个 `unlink`。
@@ -950,4 +970,6 @@ AGPL-3.0。可以自由使用、修改、分发；如果把修改后的版本部
 在线版：https://horror.yuncai.site
 
 社区：[LINUX DO](https://linux.do)
+
+
 

@@ -40,7 +40,7 @@ import {
 } from './catalog.mjs';
 import { SYSTEM_PROMPT, buildUserPrompt } from './prompt.mjs';
 import { extractJson, validateRecord, describeFailure, salvageRecord, contentWarnings } from './validate.mjs';
-import { openDb, uuid, listCases, insertCase, findCaseForUser, updateCaseForUser, deleteCaseForUser, upsertImage, listImages, findImage, findUserById, findUserByUsername, findUserByLinuxdoSub, createUser, touchLogin, bindLinuxdo, saveOauthState, takeOauthState, purgeGuestAccounts, takeDailyUsage, readDailyUsage, purgeUsageBefore, insertPlay, listPlays, playStats, casePopularity, unlockedEndings, listPlaysByDay, dailyStats, bestPlayForCase, bestPlayForDay, playSummary, dailySummary, findActiveShare, createShare, revokeShares, findSharePayload, incrementShareViews, seriesOf, seriesOverview, renameSeries, accountOverview, exportUserData, deleteUserAccount } from './db.mjs';
+import { openDb, uuid, listCases, insertCase, findCaseForUser, updateCaseForUser, deleteCaseForUser, upsertImage, listImages, findImage, findUserById, findUserByUsername, findUserByLinuxdoSub, createUser, touchLogin, bindLinuxdo, saveOauthState, takeOauthState, purgeGuestAccounts, takeDailyUsage, readDailyUsage, purgeUsageBefore, insertPlay, listPlays, playStats, casePopularity, unlockedEndings, listPlaysByDay, dailyStats, bestPlayForCase, bestPlayForDay, playSummary, dailySummary, findActiveShare, createShare, revokeShares, findSharePayload, incrementShareViews, seriesOf, seriesOverview, renameSeries, accountOverview, exportUserData, deleteUserAccount, importUserData } from './db.mjs';
 import {
   register as registerUser,
   login as loginUser,
@@ -313,7 +313,7 @@ function maskIp(ip) {
   return parts.length === 4 ? `${parts[0]}.${parts[1]}.${parts[2]}.0` : 'unknown';
 }
 
-function readBody(req) {
+function readBody(req, maxBytes = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     let size = 0;
     let settled = false;
@@ -947,15 +947,15 @@ function handleAuthConfig(req, res) {
   });
 }
 
-async function readJsonBody(req, res) {
+async function readJsonBody(req, res, { maxBytes = MAX_BODY_BYTES } = {}) {
   const declared = Number(req.headers['content-length']);
-  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
+  if (Number.isFinite(declared) && declared > maxBytes) {
     sendJson(res, 413, { ok: false, kind: 'badinput', message: '请求体过大' });
     return undefined;
   }
   let raw;
   try {
-    raw = await readBody(req);
+    raw = await readBody(req, maxBytes);
   } catch (err) {
     sendJson(res, err?.tooLarge ? 413 : 400, { ok: false, kind: 'badinput', message: '请求体读取失败' });
     return undefined;
@@ -1879,6 +1879,32 @@ async function route(req, res) {
     handleMe(req, res);
     return;
   }
+  /* ── 导入导出文件：把"可带走"补成"能带回来" ── */
+  if (pathname === '/api/account/import' && req.method === 'POST') {
+    const actor = requireActor(req, res);
+    if (!actor) return;
+    if (actor.isGuest) {
+      sendJson(res, 403, { ok: false, kind: 'guest', message: '先登录再导入。' });
+      return;
+    }
+    if (!sameOriginOk(req)) {
+      sendJson(res, 403, { ok: false, kind: 'forbidden' });
+      return;
+    }
+    // 导出文件可能上百 KB，默认 16KB 的body上限不够
+    const body = await readJsonBody(req, res, { maxBytes: 4 * 1024 * 1024 });
+    if (body === undefined) return;
+    if (body?.format && body.format !== 'dread-archive/v1') {
+      sendJson(res, 400, { ok: false, kind: 'badformat', message: '不认识的文件格式。' });
+      return;
+    }
+    const result = importUserData(actor.user.id, body);
+    console.log(
+      `[dread] 导入 user=${actor.user.username} cases=${result.casesImported} plays=${result.playsImported} skipped=${result.skipped}`
+    );
+    sendJson(res, 200, { ok: true, ...result });
+    return;
+  }
   /* ── 导出我的全部数据 ── */
   if (pathname === '/api/account/export' && req.method === 'GET') {
     const actor = requireActor(req, res);
@@ -2288,6 +2314,8 @@ function shutdown(signal) {
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
+
+
 
 
 
