@@ -196,11 +196,32 @@ console.log('== 公开取图 ==');
   check('不存在的图 404', bad.status === 404, String(bad.status));
 }
 
+console.log('== 短链给爬虫的 HTML ==');
+{
+  // 爬虫不跑 JS：短链必须直接吐出带 og 标签的 HTML，否则分享到群里就是一条裸链接
+  const res = await fetch(`${BASE}/s/${token}`);
+  const html = await res.text();
+  check('短链直接返回 200 HTML', res.status === 200 && /text\/html/.test(res.headers.get('content-type') || ''), `${res.status} ${res.headers.get('content-type')}`);
+
+  const pick = (re) => (html.match(re) || [])[1] || '';
+  check('标题替换成副本名', pick(/<title>([^<]*)<\/title>/).includes(record.title), pick(/<title>([^<]*)<\/title>/));
+  check('og:title 是副本名', pick(/property="og:title" content="([^"]*)"/).includes(record.title), pick(/property="og:title" content="([^"]*)"/));
+  check('og:description 有简介', pick(/property="og:description" content="([^"]*)"/).length > 10, '空');
+  check('og:image 是绝对地址', /^https?:\/\//.test(pick(/property="og:image" content="([^"]*)"/)), pick(/property="og:image" content="([^"]*)"/));
+  check('前端仍按 share 参数接管', /history\.replaceState/.test(html) || /share=/.test(html), '缺少 share 入口');
+
+  const missing = await fetch(`${BASE}/s/not-a-real-token`, { redirect: 'manual' });
+  check('不存在的短链退回首页', missing.status === 302, String(missing.status));
+}
+
 console.log('== 短链跳转 ==');
 {
+  // 短链现在直接返回带 og 的 HTML（不再 302），前端靠 history.replaceState 接管；
+  // 只有不存在/已撤销的短链才退回首页
   const res = await fetch(`${BASE}/s/${token}`, { redirect: 'manual' });
-  check('302 到前端', res.status === 302, String(res.status));
-  check('带上 share 参数', String(res.headers.get('location')).includes(`share=${token}`), String(res.headers.get('location')));
+  const html = await res.text();
+  check('短链是 200（不再 302）', res.status === 200, String(res.status));
+  check('HTML 里带 share 参数入口', /share=/.test(html), '缺少 share');
 }
 
 console.log('== 越权与限制 ==');

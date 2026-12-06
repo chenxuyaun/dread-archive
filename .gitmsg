@@ -1,0 +1,7 @@
+分享链接带预览卡片：短链直接吐出带 og 标签的 HTML
+
+- /s/<token> 不再 302，改为服务端渲染 title/description/og:image
+- og:image 优先用该副本生成的场景图，回落到默认封面
+- 修：请求处理器改成 async（读 index.html 需要 await）
+- 前端分享页同步改 og 元信息；首页补 og/twitter 基础标签
+- 测试：share 33→40（短链 HTML、og 三要素、失效短链回首页）

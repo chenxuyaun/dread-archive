@@ -67,6 +67,8 @@ import { loadImageConfig, buildImagePrompt, planImages, generateImage, saveImage
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = normalize(process.env.PUBLIC_DIR || join(HERE, '..', 'dist'));
+/** 对外地址：og:image 必须是绝对 URL，爬虫不会自己补全 */
+const PUBLIC_ORIGIN = String(process.env.PUBLIC_ORIGIN || `https://${process.env.PUBLIC_HOST || 'horror.yuncai.site'}`).replace(/\/$/, '');
 
 const MAX_BODY_BYTES = 16 * 1024;
 
@@ -1659,7 +1661,7 @@ async function serveStatic(req, res, pathname) {
 
 /* ─────────────────────────────────────────── 路由 ───────────────────── */
 
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://localhost');
   const pathname = url.pathname;
   const query = url.searchParams;
@@ -1831,13 +1833,46 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (pathname.startsWith('/s/')) {
-    // 短链直接落到前端，由前端渲染只读视图
+    // 短链：爬虫不跑 JS，所以这里直接把带 og 标签的 HTML 吐出来；
+    // 人访问时前端会接管渲染成完整只读页。
     const token = pathname.slice('/s/'.length).replace(/[^A-Za-z0-9_-]/g, '');
     if (!token) {
       redirect(res, '/');
       return;
     }
-    redirect(res, `/?share=${token}`);
+    const shared = findSharePayload(token);
+    if (!shared) {
+      redirect(res, '/?share=' + token);
+      return;
+    }
+    const indexPath = join(PUBLIC_DIR, 'index.html');
+    let html = '';
+    try {
+      html = await readFile(indexPath, 'utf8');
+    } catch {
+      redirect(res, `/?share=${token}`);
+      return;
+    }
+    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+    const title = `${shared.record.title || '副本'} · 歧路档案`;
+    const intro = String(shared.record.intro || '').slice(0, 110);
+    const scene = findImage(shared.caseKey, 'scene');
+    const imageUrl = scene && scene.status === 'ready' ? `${PUBLIC_ORIGIN}/api/shared/${token}/art/scene` : `${PUBLIC_ORIGIN}/assets/covers/clocktower.webp`;
+    html = html
+      .replace(/<title>[^<]*<\/title>/, `<title>${esc(title)}</title>`)
+      .replace(/<meta name="description" content="[^"]*"/, `<meta name="description" content="${esc(intro)}"`)
+      .replace(/<meta property="og:title" content="[^"]*"/, `<meta property="og:title" content="${esc(title)}"`)
+      .replace(/<meta property="og:description" content="[^"]*"/, `<meta property="og:description" content="${esc(intro)}"`)
+      .replace(/<meta property="og:image" content="[^"]*"/, `<meta property="og:image" content="${esc(imageUrl)}"`)
+      // 前端启动时仍然按 ?share= 走只读视图
+      .replace('<head>', `<head>\n    <script>history.replaceState(null,'','/?share=${token}');</script>`);
+
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(html);
     return;
   }
   if (pathname.startsWith('/media/')) {
@@ -1933,6 +1968,7 @@ function shutdown(signal) {
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
+
 
 
 

@@ -542,6 +542,27 @@ async function maybeRenderShareView() {
     const crumb = document.querySelector("#crumb-current");
     if (crumb) crumb.textContent = "共享副本";
     document.title = `${res.data.record.title} · 歧路档案`;
+
+    /**
+     * 分享页要能被预览、被搜索到：动态改 og/title/description。
+     * 爬虫不跑 JS，所以服务端 /s/ 也有兜底（见 server 的 share 页处理）。
+     */
+    const setMeta = (selector, attr, value) => {
+      let el = document.head.querySelector(selector);
+      if (!el) {
+        el = document.createElement("meta");
+        if (selector.includes("property=")) el.setAttribute("property", selector.split('"')[1]);
+        else el.setAttribute("name", selector.split('"')[1]);
+        document.head.appendChild(el);
+      }
+      el.setAttribute(attr, value);
+    };
+    const intro = String(res.data.record.intro || "").slice(0, 110);
+    setMeta('meta[property="og:title"]', "content", `${res.data.record.title} · 歧路档案`);
+    setMeta('meta[property="og:description"]', "content", intro);
+    setMeta('meta[name="description"]', "content", intro);
+    const scene = (res.data.art || []).find((item) => item.target === "scene");
+    if (scene?.url) setMeta('meta[property="og:image"]', "content", `${location.origin}${scene.url}`);
   } catch {
     root.innerHTML = `<div class="share-empty"><h1>加载失败</h1><p>网络异常，请刷新重试。</p><a class="button-primary" href="/">回到首页</a></div>`;
   }

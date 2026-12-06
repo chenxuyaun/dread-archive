@@ -728,6 +728,18 @@ plays(id, case_key, user_id, record_id, title, difficulty,
 
 分享页不再是"只能看"：页面上有「试玩这份副本」，陌生人打开链接直接开局。
 
+**短链给的是带 og 标签的 HTML，不是 302。** 爬虫不跑 JS，302 到前端只会得到一条裸链接。
+所以 `/s/<token>` 在服务端就把标题、简介、封面图换好（`og:image` 用该副本生成的场景图，
+没有就回落到默认封面），前端再用 `history.replaceState` 接管成 `?share=` 视图。线上实测：
+
+```
+og:title       = 钟楼废墟的第九次回声 · 歧路档案
+og:description = 你站在钟楼废墟前，手里攥着一把生锈的钥匙…
+og:image       = https://horror.yuncai.site/api/shared/<token>/art/scene
+```
+
+所以贴到群里、QQ、Telegram 都会展开成一张带图的卡片。
+
 - 对局记录支持 `shareToken`：没登录、没有 `caseKey` 的人，凭 token 也能把这一局记到这份副本上
 - 反过来，没有 token 的人往别人副本里塞记录仍然 404
 - 每个玩家只看到自己的战绩（按 `user_id` 隔离），但**热度是跨用户的**
