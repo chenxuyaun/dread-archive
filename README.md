@@ -506,26 +506,59 @@ POST /api/generate/stream     ← SSE，边生成边推
 ---
 
 ## 七、测试
+
 ```bash
-npm test                    # 纯逻辑自检（73 项）
-npm run test:auth           # 账号、会话、数据隔离（34 项）
-npm run test:integration    # 假上游跑通接入链路（28 项）
-npm run test:stream         # 流式 SSE：增量、阶段、最终结果（26 项）
-npm run test:browser        # 无头 Chrome 基础验收（48 项）
-npm run test:browser:auth   # 账号 + 配图的真实浏览器验收（22 项）
-npm run test:graceful       # 优雅关停（6 项，仅 Linux）
-npm run test:all            # 全部
+npm test                     # 纯逻辑自检（110 项）
+npm run test:auth            # 账号、会话、数据隔离（38 项）
+npm run test:integration     # 假上游跑通接入链路（37 项）
+npm run test:stream          # 流式 SSE：增量、阶段、最终结果（33 项）
+npm run test:image           # 配图重试（4 项）
+npm run test:usage           # 额度与清理（15 项）
+npm run test:backup          # 备份与恢复（13 项）
+npm run test:share           # 分享链接与有效期（44 项）
+npm run test:password        # 改密码与重置（21 项）
+npm run test:cases-edit      # 编辑、系列、导入导出（66 项）
+npm run test:play            # 试玩引擎纯逻辑（108 项）
+npm run test:plays           # 对局记录与每日副本（60 项）
+npm run test:concurrency     # 并发额度与并发写（7 项）
+npm run test:multi-instance  # 两进程共用一个库（4 项）
+npm run test:browser         # 无头 Chrome 基础验收（130 项）
+npm run test:browser:auth    # 账号 + 配图的真实浏览器验收（87 项）
+npm run test:graceful        # 优雅关停（6 项，仅 Linux）
+npm run test:all             # 全部
 ```
 
-三套测试都不需要真实模型、不花钱、不依赖外网。
+全部用例都不需要真实模型、不花钱、不依赖外网（浏览器套件用本机 Chrome）。
 
 - `selftest` 覆盖：默认参数、24 种维度×难度组合、维度四组字段是否进提示词、难度禁令、
-  JSON 解析、序号剥离、规则取反闸门、结果校验的通过与拒绝、编号稳定性、封面回落。
+  JSON 解析、序号剥离、规则取反闸门、结果校验的通过与拒绝、编号稳定性、封面回落、
+  北京日界（跨年/闰年/倒计时）。
 - `integration` 覆盖：真实 HTTP 链路、提示词内容、失败形态（空/500/401）、
   规则取反拦截后自动重试、输入防护（坏 JSON / 超长 / 路径穿越）、health 不泄露密钥。
 - `browser` 覆盖：页面渲染、默认值、换维度联动、点生成→加载→成功→预览更新、
   收藏写库、档案库出现、从档案库打开、搜索空态、键盘可达、手机布局、
-  无模型时的演示回退、页面无 JS 异常。
+  试玩（资源/失败/结局收集/回放/道具/代价/规矩）、无模型时的演示回退、页面无 JS 异常。
+
+### 偶发失败怎么查
+
+`browser.mjs` 早先在全量串跑时偶发 2 条失败、单独跑却全绿。排查结论是**死等式断言**：
+点击后 `await sleep(250)` 再读 DOM，机器有负载时渲染没跟上，读到的是旧状态。
+
+已把两处改成「等状态真的变了」——回放推进和键盘推进：
+
+```js
+await waitFor('回放推进', async () => {
+  const now = await evaluate(`document.querySelector(".replay-progress")?.textContent || ""`);
+  return now !== before ? now : "";
+}, 8000, 150);
+```
+
+同时给 `check()` 加了失败日志：每次失败追加一行到 `test/.failures.log`
+（已进 `.gitignore`），全量串跑时也能查到具体是哪两条，不用只盯着汇总数字猜。
+
+> 这类问题的教训不是"测试不稳"，而是**固定等待本身就是不可靠的断言**。
+> 能等状态就不要等时间。
+
 
 ---
 

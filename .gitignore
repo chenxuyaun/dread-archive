@@ -7,3 +7,5 @@ data/
 .deploy-host
 .git-msg.txt
 .gitmsg
+
+test/.failures.log

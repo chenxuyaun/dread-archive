@@ -12,9 +12,10 @@
  */
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const MOCK_PORT = 18801;
 const APP_PORT = 18802;
@@ -36,6 +37,14 @@ if (!chromePath) {
 
 let pass = 0;
 let fail = 0;
+/**
+ * 失败要留下证据。
+ *
+ * 这套用例在单独跑时全绿、全量串跑时偶发 2 条失败，
+ * 而批量脚本只汇总数字，看不到是哪两条。所以把失败写进
+ * test/.failures.log，串跑一次就能查到。
+ */
+const FAIL_LOG = join(dirname(fileURLToPath(import.meta.url)), '.failures.log');
 function check(name, ok, detail = '') {
   if (ok) {
     pass += 1;
@@ -43,6 +52,11 @@ function check(name, ok, detail = '') {
   } else {
     fail += 1;
     console.log(`  ✗ ${name}${detail ? ` —— ${detail}` : ''}`);
+    try {
+      appendFileSync(FAIL_LOG, `${new Date().toISOString()} | ${name} | ${detail}\n`);
+    } catch {
+      /* 记录失败不影响测试本身 */
+    }
   }
 }
 
@@ -596,17 +610,38 @@ console.log('== 试玩：有状态、有资源、会失败 ==');
   const replayStart = await evaluate(`document.querySelector(".replay-progress")?.textContent`);
   check('回放停在开局', replayStart.trim().startsWith('0 /'), String(replayStart));
 
-  await evaluate(`document.querySelector('[data-replay="next"]').click()`);
-  await sleep(250);
-  await evaluate(`document.querySelector('[data-replay="next"]').click()`);
-  await sleep(250);
+  /**
+   * 点「下一步」并等进度真的变了再点下一次。
+   * 以前是 250ms 死等，全量串跑、机器有负载时第二次点击会落在重渲染的空档里，
+   * 结果只推进了一步、断言 '2 /' 失败——这就是那两条偶发失败的来源之一。
+   */
+  const replayStepOnce = async () => {
+    const before = await evaluate(`document.querySelector(".replay-progress")?.textContent || ""`);
+    await evaluate(`document.querySelector('[data-replay="next"]').click()`);
+    return waitFor(
+      '回放推进',
+      async () => {
+        const now = await evaluate(`document.querySelector(".replay-progress")?.textContent || ""`);
+        return now && now !== before ? now : "";
+      },
+      8000,
+      150
+    );
+  };
+
+  await replayStepOnce();
+  await replayStepOnce();
   const replayStep2 = await evaluate(`document.querySelector(".replay-progress")?.textContent`);
   check('下一步能推进', replayStep2.trim().startsWith('2 /'), String(replayStep2));
 
   await evaluate(`document.querySelector('[data-replay="end"]').click()`);
-  await sleep(250);
-  const replayEnded = await evaluate(`Boolean(document.querySelector(".play-ending"))`);
-  check('跳到结算能看到结局', replayEnded === true);
+  const replayEndedOk = await waitFor(
+    '回放跳到结算',
+    () => evaluate(`Boolean(document.querySelector(".play-ending"))`),
+    8000,
+    150
+  ).catch(() => false);
+  check('跳到结算能看到结局', replayEndedOk === true);
 
   await evaluate(`document.querySelector('[data-replay="exit"]').click()`);
   await waitFor('退出回放', () => evaluate(`document.body.dataset.currentView === "play"`), 10000);
@@ -614,7 +649,11 @@ console.log('== 试玩：有状态、有资源、会失败 ==');
 
   // 再来一次要复位
   await evaluate(`document.querySelector('[data-play="restart"]').click()`);
-  await sleep(300);
+  await waitFor(
+    '重开回到可行动',
+    () => evaluate(`document.querySelectorAll("[data-play-choice]").length === 3 && !document.querySelector(".play-ending")`),
+    10000
+  ).catch(() => {});
   const restarted = await evaluate(`(() => ({
     ended: Boolean(document.querySelector(".play-ending")),
     choices: document.querySelectorAll("[data-play-choice]").length,
@@ -623,13 +662,29 @@ console.log('== 试玩：有状态、有资源、会失败 ==');
 
   // 键盘快捷键：重开一局后用数字键推进（放在这里，避免破坏前面的结算断言）
   await evaluate(`document.querySelector('[data-play="restart"]')?.click()`);
-  await sleep(500);
+  // 等重开真的渲染完再按键：死等 500ms 在机器有负载时会按到旧页面上，键就白按了
+  await waitFor(
+    '重开后按钮就绪',
+    () =>
+      evaluate(
+        `document.querySelectorAll("[data-play-choice]").length >= 3 && Boolean(document.querySelector(".play-sub"))`
+      ),
+    10000,
+    150
+  ).catch(() => {});
   const beforeKey = await evaluate(`document.querySelector(".play-sub")?.textContent || ""`);
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: '2', code: 'Digit2', windowsVirtualKeyCode: 50, text: '2' });
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: '2', code: 'Digit2', windowsVirtualKeyCode: 50 });
-  await sleep(600);
-  const afterKey = await evaluate(`document.querySelector(".play-sub")?.textContent || ""`);
-  check('键盘 1/2/3 能推进回合', Boolean(beforeKey) && beforeKey !== afterKey, `${beforeKey} -> ${afterKey}`);
+  const keyChanged = await waitFor(
+    '按键推进回合',
+    async () => {
+      const now = await evaluate(`document.querySelector(".play-sub")?.textContent || ""`);
+      return now && now !== beforeKey ? now : "";
+    },
+    8000,
+    150
+  ).catch(() => "");
+  check('键盘 1/2/3 能推进回合', Boolean(beforeKey) && Boolean(keyChanged), `${beforeKey} -> ${keyChanged || beforeKey}`);
 
   // 道具：接着当前这一局，观察满 4 回合应该捡到东西，并多出第 4 个选项
   const items = await evaluate(`(async () => {
@@ -1125,6 +1180,7 @@ try {
   /* 占用中就算了，临时目录系统会清 */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 
 

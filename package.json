@@ -29,8 +29,12 @@
     "test:cases-edit": "node test/cases-edit.mjs",
     "reset-password": "node tools/reset-password.mjs",
     "test:play": "node test/play.mjs",
-    "test:plays": "node test/plays.mjs"
+    "test:plays": "node test/plays.mjs",
+    "test:concurrency": "node test/concurrency.mjs",
+    "test:multi-instance": "node test/multi-instance.mjs"
   }
 }
+
+
 
 
