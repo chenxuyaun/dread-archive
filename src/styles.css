@@ -2148,3 +2148,23 @@ body[data-share-mode="true"] .preview-panel {
 @media (max-width: 760px) {
   .series-grid { grid-template-columns: 1fr; }
 }
+
+/* 系列改名：就地编辑 */
+.series-rename {
+  margin-left: auto; padding: 1px 7px;
+  border: 1px solid rgba(122,150,120,.45); background: transparent;
+  color: #8fae8b; font: 9.5px var(--mono); cursor: pointer; white-space: nowrap;
+}
+.series-rename:hover { border-color: #a8c9a3; color: #c5dcc1; }
+.series-rename-form { display: inline-flex; align-items: center; gap: 5px; flex: 1 1 auto; }
+.series-rename-input {
+  flex: 1 1 auto; min-width: 0; padding: 3px 7px;
+  border: 1px solid rgba(122,150,120,.7); background: rgba(10,14,10,.9);
+  color: #dde5d8; font: 12.5px var(--serif);
+}
+.series-rename-input:focus-visible { outline: 2px solid #a8c9a3; outline-offset: 1px; }
+.series-rename-form button {
+  padding: 2px 7px; border: 1px solid rgba(122,150,120,.5); background: transparent;
+  color: #9db898; font: 9.5px var(--mono); cursor: pointer;
+}
+.series-rename-form button:hover { border-color: #a8c9a3; color: #c5dcc1; }

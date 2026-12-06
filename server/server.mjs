@@ -40,7 +40,7 @@ import {
 } from './catalog.mjs';
 import { SYSTEM_PROMPT, buildUserPrompt } from './prompt.mjs';
 import { extractJson, validateRecord, describeFailure, salvageRecord, contentWarnings } from './validate.mjs';
-import { openDb, uuid, listCases, insertCase, findCaseForUser, updateCaseForUser, deleteCaseForUser, upsertImage, listImages, findImage, findUserById, findUserByUsername, findUserByLinuxdoSub, createUser, touchLogin, bindLinuxdo, saveOauthState, takeOauthState, purgeGuestAccounts, takeDailyUsage, readDailyUsage, purgeUsageBefore, insertPlay, listPlays, playStats, casePopularity, unlockedEndings, listPlaysByDay, dailyStats, bestPlayForCase, bestPlayForDay, playSummary, dailySummary, findActiveShare, createShare, revokeShares, findSharePayload, incrementShareViews, seriesOf, seriesOverview } from './db.mjs';
+import { openDb, uuid, listCases, insertCase, findCaseForUser, updateCaseForUser, deleteCaseForUser, upsertImage, listImages, findImage, findUserById, findUserByUsername, findUserByLinuxdoSub, createUser, touchLogin, bindLinuxdo, saveOauthState, takeOauthState, purgeGuestAccounts, takeDailyUsage, readDailyUsage, purgeUsageBefore, insertPlay, listPlays, playStats, casePopularity, unlockedEndings, listPlaysByDay, dailyStats, bestPlayForCase, bestPlayForDay, playSummary, dailySummary, findActiveShare, createShare, revokeShares, findSharePayload, incrementShareViews, seriesOf, seriesOverview, renameSeries } from './db.mjs';
 import {
   register as registerUser,
   login as loginUser,
@@ -1967,6 +1967,24 @@ async function route(req, res) {
     sendJson(res, 200, { ok: true, series: chain });
     return;
   }
+  /* ── 系列改名：传链上任意一部都行，名字写在根上 ── */
+  if (seriesMatch && (req.method === 'PATCH' || req.method === 'POST')) {
+    const actor = requireActor(req, res);
+    if (!actor) return;
+    if (!sameOriginOk(req)) {
+      sendJson(res, 403, { ok: false, kind: 'forbidden' });
+      return;
+    }
+    const body = await readJsonBody(req, res);
+    if (body === undefined) return;
+    const renamed = renameSeries(actor.user.id, seriesMatch[1], body?.name);
+    if (!renamed) {
+      sendJson(res, 404, { ok: false, kind: 'not-found' });
+      return;
+    }
+    sendJson(res, 200, { ok: true, ...renamed });
+    return;
+  }
   /* ── 对局记录（游客也记，方便看自己战绩）── */
   if (pathname === '/api/plays/summary') {
     const actor = requireActor(req, res);
@@ -2160,6 +2178,7 @@ function shutdown(signal) {
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
+
 
 
 

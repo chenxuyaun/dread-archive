@@ -658,6 +658,41 @@ console.log('== 战绩册 ==');
   ).catch(() => null);
   check('战绩册显示我的系列', seriesCard && seriesCard.items === 2, JSON.stringify({ seriesCard, seriesCreated }));
 
+  // 系列改名：只走 UI（点击 → 输入 → 保存），不额外直接打接口
+  const renamed = await evaluate(`(async () => {
+    const btn = document.querySelector('[data-series-rename]');
+    if (!btn) return { error: 'no-button' };
+    const root = btn.dataset.seriesRename;
+    btn.click();
+    const input = document.querySelector('.series-rename-input');
+    if (!input) return { error: 'no-input' };
+    input.value = '钟楼三部曲';
+    document.querySelector('[data-series-save]').click();
+    return { ok: true, root };
+  })()`);
+
+  // 先确认服务端真的存住了名字（UI 的 PATCH 是否成功），再看卡片
+  const stored = await waitFor(
+    '改名写入服务端',
+    () => evaluate(`fetch('/api/plays/summary').then(r => r.json()).then(d => {
+      const hit = (d.series || []).find(s => s.name === '钟楼三部曲');
+      return hit ? hit.name : '';
+    })`),
+    15000
+  ).catch(() => '');
+  check('改名写入服务端', stored === '钟楼三部曲', JSON.stringify({ renamed, stored }));
+
+  // 重新进一次战绩册，确认卡片显示的是新名字
+  await evaluate(`document.querySelector('[data-nav="cases"]').click()`);
+  await sleep(300);
+  await evaluate(`document.querySelector('[data-nav="playbook"]').click()`);
+  const newName = await waitFor(
+    '卡片显示新名字',
+    () => evaluate(`document.querySelector('.series-card-name')?.textContent || ''`),
+    12000
+  ).catch(() => '');
+  check('系列能就地改名', newName === '钟楼三部曲', JSON.stringify({ renamed, newName }));
+
   // 清掉造出来的两部，后面的「删除云端副本」用例还要数卡片
   if (seriesCreated?.a && seriesCreated?.b) {
     await evaluate(`(async () => {
@@ -736,6 +771,9 @@ try {
   /* ignore */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
+
+
 
 
 

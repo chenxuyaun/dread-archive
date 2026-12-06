@@ -163,6 +163,13 @@ function migrate(d) {
    * 更准：改名不会断链，也能直接查出"这一支的所有续作"。
    */
   ensureColumn(d, 'cases', 'parent_key', 'TEXT');
+  /**
+   * 系列名只写在根节点上。
+   *
+   * 不给系列单独建表：系列的存在本来就由 parent_key 表达，
+   * 名字是根的属性，查的时候沿 parent 找到根取一次就行。
+   */
+  ensureColumn(d, 'cases', 'series_name', 'TEXT');
   // 索引必须等列补好再建：老库上先建索引会报 "no such column"
   d.exec('CREATE INDEX IF NOT EXISTS idx_plays_day ON plays(challenge_day, created_at DESC)');
   d.exec('CREATE INDEX IF NOT EXISTS idx_cases_parent ON cases(parent_key)');
@@ -319,7 +326,7 @@ export function insertCase({ caseKey, userId, record, parentKey = null }) {
  */
 export function seriesOverview(userId) {
   const rows = getDb()
-    .prepare('SELECT case_key, parent_key, record, created_at FROM cases WHERE user_id = ? ORDER BY created_at ASC')
+    .prepare('SELECT case_key, parent_key, record, created_at, series_name FROM cases WHERE user_id = ? ORDER BY created_at ASC')
     .all(userId);
 
   const byKey = new Map();
@@ -333,6 +340,7 @@ export function seriesOverview(userId) {
     byKey.set(row.case_key, {
       caseKey: row.case_key,
       parentKey: row.parent_key || null,
+      seriesName: row.series_name || null,
       title: record.title || '未命名',
       place: record.place || '',
       createdAt: row.created_at,
@@ -378,6 +386,8 @@ export function seriesOverview(userId) {
     const ordered = [...items].sort((a, b) => depthOf(a.caseKey) - depthOf(b.caseKey) || (a.createdAt < b.createdAt ? -1 : 1));
     out.push({
       rootKey: root,
+      // 系列名优先用用户起的名字，没起就用首部标题
+      name: rootItem.seriesName || rootItem.title,
       title: rootItem.title,
       place: rootItem.place,
       count: ordered.length,
@@ -386,6 +396,37 @@ export function seriesOverview(userId) {
     });
   }
   return out.sort((a, b) => (a.lastAt < b.lastAt ? 1 : -1));
+}
+
+/**
+ * 给系列改名。
+ *
+ * 传入链上任意一部都行——先找到根，名字永远写在根上。
+ * 名字只影响展示，不改 parent_key，链接关系不受影响。
+ */
+export function renameSeries(userId, caseKey, name) {
+  const db = getDb();
+  // 找根：沿 parent 往上
+  let current = db
+    .prepare('SELECT case_key, parent_key FROM cases WHERE case_key = ? AND user_id = ?')
+    .get(caseKey, userId);
+  if (!current) return null;
+  let guard = 0;
+  while (current.parent_key && guard < 50) {
+    const parent = db
+      .prepare('SELECT case_key, parent_key FROM cases WHERE case_key = ? AND user_id = ?')
+      .get(current.parent_key, userId);
+    if (!parent) break;
+    current = parent;
+    guard += 1;
+  }
+  const clean = String(name ?? '').trim().slice(0, 40);
+  db.prepare('UPDATE cases SET series_name = ? WHERE case_key = ? AND user_id = ?').run(
+    clean || null,
+    current.case_key,
+    userId
+  );
+  return { rootKey: current.case_key, name: clean || null };
 }
 
 /**
@@ -430,7 +471,7 @@ export function seriesOf(userId, caseKey) {
       } catch {
         record = {};
       }
-      return [row.case_key, { caseKey: row.case_key, parentKey: row.parent_key, title: record.title || '未命名', createdAt: row.created_at }];
+      return [row.case_key, { caseKey: row.case_key, parentKey: row.parent_key, seriesName: row.series_name || null, title: record.title || '未命名', createdAt: row.created_at }];
     })
   );
   const rootKey = [...info.values()].find((v) => !v.parentKey || !info.has(v.parentKey))?.caseKey;
@@ -443,12 +484,16 @@ export function seriesOf(userId, caseKey) {
          UNION
          SELECT c.case_key, tree.depth + 1 FROM cases c JOIN tree ON c.parent_key = tree.case_key WHERE c.user_id = ?
        )
-       SELECT c.case_key, c.parent_key, c.record, c.created_at
+       SELECT c.case_key, c.parent_key, c.record, c.created_at, c.series_name
          FROM cases c JOIN tree ON c.case_key = tree.case_key
         WHERE c.user_id = ?
         ORDER BY tree.depth ASC, c.created_at ASC`
     )
     .all(rootKey, userId, userId);
+
+  // 系列名在根上：找到根那一行取一次，整条链都用同一个名字
+  const rootRow = descendants.find((row) => row.case_key === rootKey);
+  const seriesName = rootRow?.series_name || null;
 
   return descendants.map((row) => {
     let record = {};
@@ -464,6 +509,7 @@ export function seriesOf(userId, caseKey) {
       place: record.place || '',
       difficulty: record.difficulty || '',
       createdAt: row.created_at,
+      seriesName,
     };
   });
 }
@@ -934,5 +980,7 @@ export function purgeGuestAccounts(beforeIso) {
   }
   return rows;
 }
+
+
 
 

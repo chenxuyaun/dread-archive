@@ -1668,10 +1668,11 @@ function playbookView() {
         <div class="series-grid">
           ${series
             .map(
-              (item) => `<article class="series-card">
+              (item) => `<article class="series-card" data-series-root="${esc(item.rootKey)}">
                 <div class="series-card-head">
-                  <strong>${esc(item.title)}</strong>
+                  <strong class="series-card-name">${esc(item.name || item.title)}</strong>
                   <span class="series-count">${item.count} 部</span>
+                  <button class="series-rename" type="button" data-series-rename="${esc(item.rootKey)}" data-series-name="${esc(item.name || "")}" title="给系列起个名字">改名</button>
                 </div>
                 <ol class="series-card-list">
                   ${item.titles.map((t, i) => `<li><span>${String(i + 1).padStart(2, "0")}</span>${esc(t)}</li>`).join("")}
@@ -1735,6 +1736,65 @@ async function loadPlaybook() {
   }
   if (document.body.dataset.currentView === "playbook") renderView("playbook");
 }
+
+/**
+ * 系列改名：就地编辑。
+ *
+ * 不用 window.prompt —— 部分浏览器/内嵌环境会直接拦掉，用户点了没反应。
+ * 就地换成一个输入框，Enter 保存、Esc 取消，行为可预期也好测。
+ */
+document.addEventListener("click", async (event) => {
+  const trigger = event.target.closest("[data-series-rename]");
+  if (!trigger) return;
+  const card = trigger.closest(".series-card");
+  const nameEl = card?.querySelector(".series-card-name");
+  if (!card || !nameEl || card.dataset.editing === "1") return;
+
+  card.dataset.editing = "1";
+  const original = nameEl.textContent;
+  const wrap = document.createElement("span");
+  wrap.className = "series-rename-form";
+  wrap.innerHTML =
+    `<input class="series-rename-input" maxlength="40" value="${esc(original)}" aria-label="系列名" />` +
+    `<button type="button" data-series-save>保存</button>` +
+    `<button type="button" data-series-cancel>取消</button>`;
+  nameEl.replaceWith(wrap);
+  const input = wrap.querySelector("input");
+  input.focus();
+  input.select();
+
+  const cancel = () => {
+    wrap.replaceWith(nameEl);
+    card.dataset.editing = "";
+  };
+
+  wrap.querySelector("[data-series-cancel]").addEventListener("click", cancel);
+  wrap.querySelector("[data-series-save]").addEventListener("click", async () => {
+    const next = input.value.trim();
+    try {
+      const res = await api(`/api/cases/${encodeURIComponent(trigger.dataset.seriesRename)}/series`, {
+        method: "PATCH",
+        body: { name: next },
+      });
+      if (!res.data?.ok) throw new Error("failed");
+      showToast(next ? "系列已改名。" : "已恢复默认名。");
+      await loadPlaybook();
+    } catch {
+      showToast("改名失败，请重试。");
+      cancel();
+    }
+  });
+
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      wrap.querySelector("[data-series-save]").click();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      cancel();
+    }
+  });
+});
 
 /* ─────────────────────────────────────────── 云端保存与配图 ─────────── */
 

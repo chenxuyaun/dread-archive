@@ -226,6 +226,32 @@ console.log('== 系列链 ==');
   const sneaky = await makeCase('偷偷挂载', foreign.json.caseKey);
   check('不接受别人的父副本', sneaky.json?.parentKey === null, JSON.stringify(sneaky.json));
 }
+  // 系列改名
+  {
+    const root = await owner('/api/cases', { method: 'POST', body: { record: { ...record, title: '改名首部' } } });
+    const child = await owner('/api/cases', { method: 'POST', body: { record: { ...record, title: '改名次部' }, parentKey: root.json.caseKey } });
+
+    const renamed = await owner(`/api/cases/${child.json.caseKey}/series`, { method: 'PATCH', body: { name: '钟楼三部曲' } });
+    check('能改系列名', renamed.json?.ok === true && renamed.json?.name === '钟楼三部曲', JSON.stringify(renamed.json));
+    check('名字写在根上', renamed.json?.rootKey === root.json.caseKey, JSON.stringify(renamed.json));
+
+    const after = await owner(`/api/cases/${child.json.caseKey}/series`);
+    check('链上每部都带新名字', (after.json?.series || []).every((x) => x.seriesName === '钟楼三部曲'), JSON.stringify((after.json?.series || []).map((x) => x.seriesName)));
+
+    const summary = await owner('/api/plays/summary');
+    const hit = (summary.json?.series || []).find((s) => s.rootKey === root.json.caseKey);
+    check('战绩册用新名字', hit?.name === '钟楼三部曲', JSON.stringify(hit?.name));
+
+    const cleared = await owner(`/api/cases/${child.json.caseKey}/series`, { method: 'PATCH', body: { name: '  ' } });
+    check('清空名字回落到首部标题', cleared.json?.name === null, JSON.stringify(cleared.json));
+    const back = await owner('/api/plays/summary');
+    const hit2 = (back.json?.series || []).find((s) => s.rootKey === root.json.caseKey);
+    check('回落后的展示名是首部标题', hit2?.name === '改名首部', JSON.stringify(hit2?.name));
+
+    // 越权：别人改不了
+    const otherTry = await other(`/api/cases/${child.json.caseKey}/series`, { method: 'PATCH', body: { name: '偷改' } });
+    check('别人改不了系列名', otherTry.status === 404, String(otherTry.status));
+  }
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 
 app.kill();
@@ -236,6 +262,7 @@ try {
   /* ignore */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 
 
