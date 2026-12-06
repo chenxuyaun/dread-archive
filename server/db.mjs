@@ -312,6 +312,83 @@ export function insertCase({ caseKey, userId, record, parentKey = null }) {
 }
 
 /**
+ * 系列总览：把有续作的副本按根节点归组。
+ *
+ * 战绩册要看的是"我有几个系列、各几部"，不是每份副本一行。
+ * 孤副本不算系列（只有一部的不叫系列），由调用方自己决定要不要显示。
+ */
+export function seriesOverview(userId) {
+  const rows = getDb()
+    .prepare('SELECT case_key, parent_key, record, created_at FROM cases WHERE user_id = ? ORDER BY created_at ASC')
+    .all(userId);
+
+  const byKey = new Map();
+  for (const row of rows) {
+    let record = {};
+    try {
+      record = JSON.parse(row.record);
+    } catch {
+      record = {};
+    }
+    byKey.set(row.case_key, {
+      caseKey: row.case_key,
+      parentKey: row.parent_key || null,
+      title: record.title || '未命名',
+      place: record.place || '',
+      createdAt: row.created_at,
+    });
+  }
+
+  // 找每条的根（沿 parent 往上走，最多 50 层防环）
+  const rootOf = (key) => {
+    let current = byKey.get(key);
+    let guard = 0;
+    while (current?.parentKey && byKey.has(current.parentKey) && guard < 50) {
+      current = byKey.get(current.parentKey);
+      guard += 1;
+    }
+    return current?.caseKey || key;
+  };
+
+  const groups = new Map();
+  for (const item of byKey.values()) {
+    const root = rootOf(item.caseKey);
+    if (!groups.has(root)) groups.set(root, []);
+    groups.get(root).push(item);
+  }
+
+  /** 从根到自己的层级：同一秒内建的多部也能排对 */
+  const depthOf = (key) => {
+    let current = byKey.get(key);
+    let depth = 0;
+    let guard = 0;
+    while (current?.parentKey && byKey.has(current.parentKey) && guard < 50) {
+      current = byKey.get(current.parentKey);
+      depth += 1;
+      guard += 1;
+    }
+    return depth;
+  };
+
+  const out = [];
+  for (const [root, items] of groups) {
+    if (items.length < 2) continue; // 单部不叫系列
+    const rootItem = byKey.get(root) || items[0];
+    // 按层级排，而不是按创建时间：批量建的多部 created_at 可能撞在同一毫秒
+    const ordered = [...items].sort((a, b) => depthOf(a.caseKey) - depthOf(b.caseKey) || (a.createdAt < b.createdAt ? -1 : 1));
+    out.push({
+      rootKey: root,
+      title: rootItem.title,
+      place: rootItem.place,
+      count: ordered.length,
+      titles: ordered.map((i) => i.title),
+      lastAt: ordered.map((i) => i.createdAt).sort().pop(),
+    });
+  }
+  return out.sort((a, b) => (a.lastAt < b.lastAt ? 1 : -1));
+}
+
+/**
  * 查一条副本所属的整条系列链。
  *
  * 从当前这条往上找到根，再往下把同根的所有续作取出来——
@@ -790,7 +867,8 @@ export function playSummary(userId, limit = 50) {
               COUNT(DISTINCT p.ending_title) AS endingsSeen,
               SUM(CASE WHEN p.ending_kind IN ('best','normal') THEN 1 ELSE 0 END) AS clears,
               MAX(p.created_at) AS lastAt,
-              c.record AS record
+              c.record AS record,
+      c.parent_key AS parentKey
          FROM plays p
          JOIN cases c ON c.case_key = p.case_key
         WHERE p.user_id = ? AND p.case_key IS NOT NULL
@@ -809,6 +887,7 @@ export function playSummary(userId, limit = 50) {
     }
     return {
       caseKey: row.caseKey,
+      parentKey: row.parentKey || null,
       title: record.title || "未命名副本",
       difficulty: record.difficulty || "微恐",
       place: record.place || "",
@@ -855,4 +934,5 @@ export function purgeGuestAccounts(beforeIso) {
   }
   return rows;
 }
+
 

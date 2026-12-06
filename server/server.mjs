@@ -40,7 +40,7 @@ import {
 } from './catalog.mjs';
 import { SYSTEM_PROMPT, buildUserPrompt } from './prompt.mjs';
 import { extractJson, validateRecord, describeFailure, salvageRecord, contentWarnings } from './validate.mjs';
-import { openDb, uuid, listCases, insertCase, findCaseForUser, updateCaseForUser, deleteCaseForUser, upsertImage, listImages, findImage, findUserById, findUserByUsername, findUserByLinuxdoSub, createUser, touchLogin, bindLinuxdo, saveOauthState, takeOauthState, purgeGuestAccounts, takeDailyUsage, readDailyUsage, purgeUsageBefore, insertPlay, listPlays, playStats, casePopularity, unlockedEndings, listPlaysByDay, dailyStats, bestPlayForCase, bestPlayForDay, playSummary, dailySummary, findActiveShare, createShare, revokeShares, findSharePayload, incrementShareViews, seriesOf } from './db.mjs';
+import { openDb, uuid, listCases, insertCase, findCaseForUser, updateCaseForUser, deleteCaseForUser, upsertImage, listImages, findImage, findUserById, findUserByUsername, findUserByLinuxdoSub, createUser, touchLogin, bindLinuxdo, saveOauthState, takeOauthState, purgeGuestAccounts, takeDailyUsage, readDailyUsage, purgeUsageBefore, insertPlay, listPlays, playStats, casePopularity, unlockedEndings, listPlaysByDay, dailyStats, bestPlayForCase, bestPlayForDay, playSummary, dailySummary, findActiveShare, createShare, revokeShares, findSharePayload, incrementShareViews, seriesOf, seriesOverview } from './db.mjs';
 import {
   register as registerUser,
   login as loginUser,
@@ -1971,7 +1971,12 @@ async function route(req, res) {
   if (pathname === '/api/plays/summary') {
     const actor = requireActor(req, res);
     if (!actor) return;
-    sendJson(res, 200, { ok: true, cases: playSummary(actor.user.id), daily: dailySummary(actor.user.id) });
+    sendJson(res, 200, {
+      ok: true,
+      cases: playSummary(actor.user.id),
+      daily: dailySummary(actor.user.id),
+      series: seriesOverview(actor.user.id),
+    });
     return;
   }
   if (pathname === '/api/plays') {
@@ -2155,6 +2160,7 @@ function shutdown(signal) {
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
+
 
 
 

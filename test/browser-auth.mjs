@@ -624,6 +624,49 @@ console.log('== 战绩册 ==');
   );
   check('战绩册列出玩过的副本', rows.count >= 1, JSON.stringify(rows));
   check('行里带通关率与收集', /通关率/.test(rows.stats || "") && /结局/.test(rows.stats || ""), String(rows.stats));
+
+  /**
+   * 我的系列：先在页面里用接口造一条 2 部曲，再回战绩册看有没有归组卡片。
+   * 直接在页面上下文里 fetch，能带上登录 cookie，不用另外处理鉴权。
+   */
+  const made = await evaluate(`(async () => {
+    const base = { ...${JSON.stringify({ title: 'x' })} };
+    const rec = window.__lastRecord || null;
+    return rec ? 'has-record' : 'no-record';
+  })()`).catch(() => null);
+
+  const seriesCreated = await evaluate(`(async () => {
+    const res0 = await fetch('/api/cases', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ record: { title: '系列首部', intro: 'x'.repeat(80), place: '钟楼废墟', dimension: '现实层', difficulty: '微恐', fear: '时间与因果', task: '寻找遗失的钥匙', mechanism: 'm'.repeat(50), truth: 'y'.repeat(40), rules: ['a','b','c'], entities: [{ name: 'e', form: 'f' }], keyChoices: [{ choice: 'a', consequence: 'b' }, { choice: 'c', consequence: 'd' }], endings: [{ title: '好', condition: 'c', text: 'x' }, { title: '坏', condition: 'c', text: 'y' }], reward: 'r', cost: 'c', type: '恐怖探索', size: '中型副本', style: '中式恐怖', id: 'CASE-S1' } }) });
+    const a = await res0.json();
+    if (!a.ok) return { error: a };
+    const res1 = await fetch('/api/cases', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ record: { title: '系列次部', intro: 'x'.repeat(80), place: '钟楼废墟', dimension: '现实层', difficulty: '微恐', fear: '时间与因果', task: '寻找遗失的钥匙', mechanism: 'm'.repeat(50), truth: 'y'.repeat(40), rules: ['a','b','c'], entities: [{ name: 'e', form: 'f' }], keyChoices: [{ choice: 'a', consequence: 'b' }, { choice: 'c', consequence: 'd' }], endings: [{ title: '好', condition: 'c', text: 'x' }, { title: '坏', condition: 'c', text: 'y' }], reward: 'r', cost: 'c', type: '恐怖探索', size: '中型副本', style: '中式恐怖', id: 'CASE-S2' }, parentKey: a.caseKey }) });
+    const b = await res1.json();
+    return { a: a.caseKey, b: b.caseKey, parent: b.parentKey };
+  })()`).catch((err) => ({ error: String(err) }));
+
+  await evaluate(`document.querySelector('[data-nav="cases"]').click()`);
+  await sleep(500);
+  await evaluate(`document.querySelector('[data-nav="playbook"]').click()`);
+  const seriesCard = await waitFor(
+    '系列卡片出现',
+    () => evaluate(`(() => {
+      const card = document.querySelector('.series-card');
+      if (!card) return null;
+      return { title: card.querySelector('strong')?.textContent, count: card.querySelector('.series-count')?.textContent, items: card.querySelectorAll('li').length };
+    })()`),
+    15000
+  ).catch(() => null);
+  check('战绩册显示我的系列', seriesCard && seriesCard.items === 2, JSON.stringify({ seriesCard, seriesCreated }));
+
+  // 清掉造出来的两部，后面的「删除云端副本」用例还要数卡片
+  if (seriesCreated?.a && seriesCreated?.b) {
+    await evaluate(`(async () => {
+      await fetch('/api/cases/${seriesCreated.b}', { method: 'DELETE' });
+      await fetch('/api/cases/${seriesCreated.a}', { method: 'DELETE' });
+      return true;
+    })()`);
+    await sleep(400);
+  }
 }
 
 /* ─────────────────────────────────────── 删除云端副本 ─────────────── */

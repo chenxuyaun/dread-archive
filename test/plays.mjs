@@ -302,6 +302,24 @@ console.log('== 战绩册汇总 ==');
   check('按最近游玩倒序', list.length < 2 || list[0].lastAt >= list[1].lastAt, JSON.stringify(list.map((i) => i.lastAt)));
   check('每日挑战单独汇总', (res.json?.daily?.days || 0) >= 1, JSON.stringify(res.json?.daily));
 
+  // 系列总览：造一条 3 部曲，看战绩册能不能按系列归组
+  {
+    const mk = async (title, parentKey = null) => {
+      const body = { record: { ...record, title } };
+      if (parentKey) body.parentKey = parentKey;
+      return owner('/api/cases', { method: 'POST', body });
+    };
+    const a = await mk('系列甲');
+    const b = await mk('系列乙', a.json.caseKey);
+    await mk('系列丙', b.json.caseKey);
+    const summary = await owner('/api/plays/summary');
+    const series = summary.json?.series || [];
+    const hit = series.find((s) => s.titles?.includes('系列甲'));
+    check('战绩册返回系列', Array.isArray(series), JSON.stringify(series).slice(0, 120));
+    check('系列按根归组', Boolean(hit), JSON.stringify(series.map((s) => s.title)));
+    check('系列含三部', hit?.count === 3, String(hit?.count));
+    check('系列顺序正确', hit?.titles?.join('>') === '系列甲>系列乙>系列丙', hit?.titles?.join('>'));
+  }
   const otherSummary = await other('/api/plays/summary');
   const mine = new Set((otherSummary.json?.cases || []).map((i) => i.caseKey));
   check('别人只看到自己的战绩', !mine.has(caseKey) || mine.size === 1, JSON.stringify([...mine]).slice(0, 120));
@@ -325,6 +343,7 @@ try {
   /* ignore */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 
 

@@ -1653,6 +1653,36 @@ function playbookView() {
   }
   const cases = data.cases || [];
   const daily = data.daily || { plays: 0, days: 0 };
+  const series = data.series || [];
+
+  /**
+   * 我的系列。
+   *
+   * 战绩册原本是"一份副本一行"，但续作多了以后会变成一长串看不出关系。
+   * 有系列就单独列一块：系列名用第一部标题，下面是顺序。
+   */
+  const seriesMarkup = series.length
+    ? `<section class="playbook-series">
+        <p class="eyebrow"><span class="eyebrow-rule"></span>SERIES</p>
+        <h2>我的系列</h2>
+        <div class="series-grid">
+          ${series
+            .map(
+              (item) => `<article class="series-card">
+                <div class="series-card-head">
+                  <strong>${esc(item.title)}</strong>
+                  <span class="series-count">${item.count} 部</span>
+                </div>
+                <ol class="series-card-list">
+                  ${item.titles.map((t, i) => `<li><span>${String(i + 1).padStart(2, "0")}</span>${esc(t)}</li>`).join("")}
+                </ol>
+                <small class="series-card-foot">${esc(item.place || "")}</small>
+              </article>`
+            )
+            .join("")}
+        </div>
+      </section>`
+    : "";
   const rows = cases
     .map((item) => {
       const pct = item.endingsTotal ? Math.min(100, Math.round((item.endingsSeen / item.endingsTotal) * 100)) : 0;
@@ -1683,6 +1713,7 @@ function playbookView() {
         <strong>${daily.days || 0}</strong> 天 · <strong>${daily.plays || 0}</strong> 局
       </div>
     </header>
+    ${seriesMarkup}
     ${
       cases.length
         ? `<div class="playbook-list">${rows}</div>`
