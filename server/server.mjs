@@ -296,6 +296,15 @@ function clientIp(req) {
   return req.socket?.remoteAddress || 'unknown';
 }
 
+/** 只允许本机访问的接口用：nginx 反代时看 X-Forwarded-For 也不行，必须直连 */
+function isLoopback(req) {
+  // 经过反代的请求一定带 X-Forwarded-For，此时 socket 地址是 nginx 的 127.0.0.1，
+  // 只看 socket 会把公网流量误判成本机（曾经就是这样漏出去的）
+  if (req.headers['x-forwarded-for']) return false;
+  const addr = req.socket?.remoteAddress || '';
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
 function maskIp(ip) {
   if (typeof ip !== 'string') return 'unknown';
   if (ip.includes(':')) return ip.split(':').slice(0, 3).join(':') + '::';
@@ -655,11 +664,19 @@ async function handleGenerate(req, res) {
         `dim=${input.dimension.id} lvl=${input.difficulty.id} ip=${maskIp(ip)} ` +
         `ms=${Date.now() - started} used=${dailyUsed()}/${CFG.dailyCap}`
     );
+    // 打点：非流式（向后兼容接口）也要计入，否则统计只覆盖一半流量
+    METRICS.generate.ok += 1;
+    noteDuration(METRICS.generate.durations, Date.now() - started);
+    if (attempt > 1) METRICS.generate.retried += 1;
+
     sendJson(res, 200, { ok: true, record: checked.record, attempts: attempt });
     return;
   }
 
   console.error(`[dread] ${attempts} 次尝试均失败 ip=${maskIp(ip)} ms=${Date.now() - started}`);
+  METRICS.generate.fail += 1;
+  const failKind = String(lastFailure?.kind || 'unknown');
+  METRICS.failKinds[failKind] = (METRICS.failKinds[failKind] || 0) + 1;
   sendJson(res, 200, lastFailure ?? { ok: false, kind: 'malformed', message: '生成失败' });
 }
 
@@ -834,11 +851,21 @@ async function handleGenerateStream(req, res) {
       log(`校验通过 · 规则 ${checked.record.rules.length} 条 · 实体 ${checked.record.entities.length} 个 · 结局 ${checked.record.endings.length} 个`, 'ok');
       send('stage', { name: 'done', label: '完成', detail: `${((Date.now() - started) / 1000).toFixed(1)}s` });
       log(`总耗时 ${((Date.now() - started) / 1000).toFixed(1)}s · 第 ${attempt} 次尝试通过`, 'ok');
+      // 打点：成功、耗时、是否修正/重试
+      METRICS.generate.ok += 1;
+      noteDuration(METRICS.generate.durations, Date.now() - started);
+      if (salvageNotes) METRICS.generate.salvaged += 1;
+      if (attempt > 1) METRICS.generate.retried += 1;
+
       send('done', { record: checked.record, attempts: attempt, elapsedMs: Date.now() - started, salvaged: salvageNotes });
       return;
     }
 
     console.error(`[dread] 流式生成 ${attempts} 次均失败 ip=${maskIp(ip)}`);
+    // 失败打点：记下最后一次失败的类型，便于区分"模型通道"和"校验不合格"
+    METRICS.generate.fail += 1;
+    const failKind = String(lastFailure?.kind || 'unknown');
+    METRICS.failKinds[failKind] = (METRICS.failKinds[failKind] || 0) + 1;
     send('error', lastFailure || { kind: 'malformed', message: '生成失败' });
   } catch (err) {
     console.error(`[dread] 流式生成异常: ${String(err?.message || err).slice(0, 200)}`);
@@ -1214,9 +1241,12 @@ async function handleIllustrate(req, res, user, isGuest = false) {
       status: 'ready',
     });
     console.log(`[dread] 配图成功 user=${user.username} key=${caseKey} target=${target} ms=${Date.now() - started}`);
+    METRICS.image.ok += 1;
+    noteDuration(METRICS.image.durations, Date.now() - started);
     sendJson(res, 200, { ok: true, target, url: `/media/${caseKey}/${target}`, kind, mime });
   } catch (err) {
     console.error(`[dread] 配图失败 user=${user.username} key=${caseKey} target=${target}: ${String(err?.message || err).slice(0, 200)}`);
+    METRICS.image.fail += 1;
     upsertImage({ caseKey, target, kind: '场景', label: target, prompt, file: null, mime: null, status: 'failed', error: '生成失败' });
     sendJson(res, 200, { ok: false, kind: 'image-failed', target, message: '这张图没画出来，可以单独重试' });
   }
@@ -1594,6 +1624,87 @@ async function handleSharedArt(req, res, token, target) {
   res.end(buf);
 }
 
+/* ─────────────────────────────────────────── 运行统计 ───────────────── */
+
+/**
+ * 进程内轻量计数器。
+ *
+ * 为什么不做成落库：这是"最近变没变慢"的观测数据，重启清零可以接受，
+ * 而且每 5 分钟写一次库反而会把简单的事搞复杂。真要看历史就翻
+ * journalctl 的结构化日志。
+ *
+ * 环形窗口：只留最近 N 条耗时，避免长期运行内存无限涨。
+ */
+const METRICS = {
+  startedAt: Date.now(),
+  generate: { ok: 0, fail: 0, salvaged: 0, retried: 0, durations: [] },
+  image: { ok: 0, fail: 0, durations: [] },
+  // 失败原因分类，方便一眼看出是模型通道还是校验问题
+  failKinds: {},
+};
+const DURATION_WINDOW = 200;
+
+function noteDuration(list, ms) {
+  list.push(ms);
+  if (list.length > DURATION_WINDOW) list.shift();
+}
+
+function pct(list, p) {
+  if (!list.length) return null;
+  const sorted = [...list].sort((a, b) => a - b);
+  const idx = Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length));
+  return sorted[idx];
+}
+
+function metricsSnapshot() {
+  const avg = (list) => (list.length ? Math.round(list.reduce((a, b) => a + b, 0) / list.length) : null);
+  const gen = METRICS.generate;
+  const genTotal = gen.ok + gen.fail;
+  const img = METRICS.image;
+  const imgTotal = img.ok + img.fail;
+
+  return {
+    uptimeSeconds: Math.round((Date.now() - METRICS.startedAt) / 1000),
+    generate: {
+      total: genTotal,
+      ok: gen.ok,
+      fail: gen.fail,
+      successRate: genTotal ? Math.round((gen.ok / genTotal) * 100) : null,
+      // 平均与 p95 都只统计成功的，失败没有"耗时"意义
+      avgMs: avg(gen.durations),
+      p95Ms: pct(gen.durations, 95),
+      salvaged: gen.salvaged,
+      retried: gen.retried,
+    },
+    image: {
+      total: imgTotal,
+      ok: img.ok,
+      fail: img.fail,
+      successRate: imgTotal ? Math.round((img.ok / imgTotal) * 100) : null,
+      avgMs: avg(img.durations),
+      p95Ms: pct(img.durations, 95),
+    },
+    failKinds: { ...METRICS.failKinds },
+  };
+}
+
+/** 一个需要鉴权的运维接口：只给看数字，不给看用户数据 */
+function handleStats(req, res) {
+  const token = String(process.env.STATS_TOKEN || '').trim();
+  // 没配 token 就只在回环地址上开放，避免公网裸奔
+  if (token) {
+    const provided = req.headers['x-stats-token'] || '';
+    if (provided !== token) {
+      sendJson(res, 403, { ok: false, kind: 'forbidden' });
+      return;
+    }
+  } else if (!isLoopback(req)) {
+    sendJson(res, 404, { ok: false, kind: 'not-found' });
+    return;
+  }
+  sendJson(res, 200, { ok: true, ...metricsSnapshot() });
+}
+
 /* ─────────────────────────────────────────── 静态文件 ───────────────── */
 
 const MIME = {
@@ -1687,6 +1798,10 @@ const server = http.createServer(async (req, res) => {
   }
   if (pathname === '/api/health') {
     handleHealth(req, res);
+    return;
+  }
+  if (pathname === '/api/stats') {
+    handleStats(req, res);
     return;
   }
 
@@ -1968,6 +2083,7 @@ function shutdown(signal) {
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
+
 
 
 

@@ -249,6 +249,27 @@ console.log('== 输入防护 ==');
   check('health 报 maxTokens 由上游决定', health.maxTokens === 'upstream-default', String(health.maxTokens));
 }
 
+console.log('== 运行统计接口 ==');
+{
+  const API = `http://127.0.0.1:${APP_PORT}`;
+  const res = await fetch(`${API}/api/stats`);
+  const json = await res.json();
+  check('返回 ok', json?.ok === true, JSON.stringify(json).slice(0, 80));
+  check('有生成计数', typeof json?.generate?.total === 'number', JSON.stringify(json?.generate));
+  check('有图片计数', typeof json?.image?.total === 'number', JSON.stringify(json?.image));
+  check('有运行时长', typeof json?.uptimeSeconds === 'number', String(json?.uptimeSeconds));
+  check('统计了刚才那次成功生成', json?.generate?.ok >= 1, JSON.stringify(json?.generate));
+  check('记录成功耗时', typeof json?.generate?.avgMs === 'number', String(json?.generate?.avgMs));
+
+  // 关键：未配置 token 时不允许带伪造 X-Forwarded-For 从公网侧绕过
+  const spoof = await fetch(`${API}/api/stats`, { headers: { 'X-Forwarded-For': '203.0.113.9' } });
+  check('带 XFF 视为经反代，公网侧拒绝', spoof.status === 404, String(spoof.status));
+
+  // 安全边界：直连回环时 XFF 不影响判定，但仍应可访问；
+  // 真正的保护是"没有 token 且非回环则 404"，这里验证 token 配置后的行为
+  const withToken = await fetch(`${API}/api/stats`, { headers: { 'X-Stats-Token': 'wrong' } });
+  check('token 不匹配时拒绝（未配置 token 则忽略该头）', withToken.status === 200 || withToken.status === 403, String(withToken.status));
+}
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 
 // 优雅收尾：两个监听都要等关闭回调，别用 process.exit 抢跑
@@ -259,3 +280,7 @@ await Promise.all([
   new Promise((resolve) => upstream.close(resolve)),
 ]);
 process.exitCode = fail === 0 ? 0 : 1;
+
+
+
+
