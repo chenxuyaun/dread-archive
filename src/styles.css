@@ -1987,3 +1987,21 @@ body[data-share-mode="true"] .preview-panel {
   transition: top .16s ease;
 }
 .skip-link:focus { top: 8px; }
+
+/* 断网提示条：固定在底部，不挡内容也不抢焦点 */
+.offline-banner {
+  position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
+  z-index: 65;
+  padding: 9px 16px;
+  border: 1px solid rgba(190,120,60,.7);
+  background: rgba(38,22,10,.96);
+  color: #e0b184;
+  font: 12px var(--mono);
+  box-shadow: 0 8px 24px rgba(0,0,0,.5);
+  animation: offline-in .18s ease;
+}
+@keyframes offline-in { from { opacity: 0; transform: translate(-50%, 6px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@media (max-width: 560px) {
+  .offline-banner { left: 12px; right: 12px; transform: none; text-align: center; }
+  @keyframes offline-in { from { opacity: 0 } to { opacity: 1 } }
+}

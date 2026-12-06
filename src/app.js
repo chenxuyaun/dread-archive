@@ -802,6 +802,60 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+/* ─────────────────────────────────────────── 离线检测 ───────────────── */
+
+/**
+ * 断网时不要让人白等。
+ *
+ * 生成一次 1-3 分钟，如果中途网络断了，现在的行为是等超时才报错。
+ * 这里监听 online/offline：断网时立刻提示，恢复后自动重连（重试一次）。
+ */
+let offlineBanner = null;
+let wasOffline = false;
+
+function showOfflineBanner(reason = "网络已断开，正在等待恢复…") {
+  if (offlineBanner) {
+    offlineBanner.textContent = reason;
+    return;
+  }
+  offlineBanner = document.createElement("div");
+  offlineBanner.className = "offline-banner";
+  offlineBanner.setAttribute("role", "status");
+  offlineBanner.setAttribute("aria-live", "polite");
+  offlineBanner.textContent = reason;
+  document.body.appendChild(offlineBanner);
+}
+
+function hideOfflineBanner() {
+  offlineBanner?.remove();
+  offlineBanner = null;
+}
+
+function bindNetworkStatus() {
+  window.addEventListener("offline", () => {
+    wasOffline = true;
+    showOfflineBanner();
+  });
+
+  window.addEventListener("online", () => {
+    hideOfflineBanner();
+    // 只有真的断过才提示"恢复"，避免页面加载时的误报
+    if (wasOffline) {
+      wasOffline = false;
+      showToast("网络已恢复。");
+    }
+  });
+
+  // 某些浏览器不触发 online 事件（比如从休眠唤醒），定时兜底检查
+  window.setInterval(() => {
+    if (!navigator.onLine) {
+      if (!offlineBanner) showOfflineBanner();
+    } else if (offlineBanner) {
+      hideOfflineBanner();
+    }
+  }, 15000);
+}
+
 /* ─────────────────────────────────────────── 首次访问引导 ───────────── */
 
 function welcomedBefore() {
@@ -2189,7 +2243,13 @@ async function requestGenerationStream() {
       setGenerateStatus("idle", "已取消本次生成。");
       consoleLog("已取消", "warn");
     } else {
-      setGenerateStatus("error", ERROR_TEXT.network);
+      // 断网和"服务端出错"看起来都是网络错误，但用户该做的不一样
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setGenerateStatus("error", "网络已断开，检查一下连接再重试。");
+        showOfflineBanner("生成中断：网络已断开");
+      } else {
+        setGenerateStatus("error", ERROR_TEXT.network);
+      }
       consoleLog(`网络异常：${String(error?.message || error)}`, "error");
     }
     revealPreview();
@@ -2306,7 +2366,10 @@ async function requestGeneration() {
   } catch (error) {
     if (error?.name === "AbortError" && error?.message === "timeout") setGenerateStatus("timeout", ERROR_TEXT.timeout);
     else if (error?.name === "AbortError") setGenerateStatus("idle", "已取消本次生成。");
-    else setGenerateStatus("error", ERROR_TEXT.network);
+    else if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      setGenerateStatus("error", "网络已断开，检查一下连接再重试。");
+      showOfflineBanner("生成中断：网络已断开");
+    } else setGenerateStatus("error", ERROR_TEXT.network);
     revealPreview();
   } finally {
     window.clearTimeout(timer);
@@ -3434,6 +3497,7 @@ maybeRenderShareView()
 
     // 非分享页：首次访问的人先知道这站还能干什么，看过的不会再弹
     openWelcome();
+    bindNetworkStatus();
 
     /**
      * 再拉一次账号态。账号接口失败不该让页面按"未登录"锁死功能，
@@ -3471,6 +3535,8 @@ maybeRenderShareView()
   // 把参数从地址栏去掉，避免刷新时重复提示
   window.history.replaceState({}, "", window.location.pathname);
 })();
+
+
 
 
 

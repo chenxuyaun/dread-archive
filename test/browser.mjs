@@ -678,6 +678,35 @@ console.log('== 战绩册（未登录但留有游客记录）==');
   await sleep(500);
 }
 
+console.log('== 减少动效偏好 ==');
+{
+  // 模拟系统开启「减少动态效果」，动效时长应被压到接近 0
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await sleep(300);
+  const duration = await evaluate(`(() => {
+    const el = document.querySelector('.console-caret') || document.querySelector('button') || document.body;
+    const s = getComputedStyle(el);
+    return { anim: s.animationDuration, trans: s.transitionDuration };
+  })()`);
+  check('减少动效时动画被压到极短', String(duration.anim).startsWith('0.00001') || parseFloat(duration.anim) < 0.05, JSON.stringify(duration));
+  await send('Emulation.setEmulatedMedia', { features: [] });
+}
+
+console.log('== 断网提示 ==');
+{
+  // CDP 的 Network.emulateNetworkConditions 能让 navigator.onLine 变 false
+  await send('Network.enable');
+  await send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
+  await evaluate(`window.dispatchEvent(new Event('offline'))`);
+  const shown = await waitFor('断网提示出现', () => evaluate(`document.querySelector('.offline-banner')?.textContent || ''`), 8000);
+  check('断网时出现提示', /网络/.test(shown), String(shown));
+
+  await send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  await evaluate(`window.dispatchEvent(new Event('online'))`);
+  await sleep(600);
+  check('恢复后提示消失', (await evaluate(`!document.querySelector('.offline-banner')`)) === true);
+}
+
 console.log('== 手机布局 ==');
 {
   // 按 iPhone 尺寸模拟，检查横向溢出——这是手机端最常见的破版
@@ -893,6 +922,8 @@ try {
   /* 占用中就算了，临时目录系统会清 */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
+
 
 
 
