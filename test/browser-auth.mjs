@@ -693,6 +693,35 @@ console.log('== 战绩册 ==');
   ).catch(() => '');
   check('系列能就地改名', newName === '钟楼三部曲', JSON.stringify({ renamed, newName }));
 
+  // 系列导出：点「导出」应该拿到一个包含全部 N 部的 Markdown
+  const exported = await evaluate(`(async () => {
+    let blobInfo = null;
+    let filename = null;
+    const origCreate = URL.createObjectURL;
+    const origClick = HTMLAnchorElement.prototype.click;
+    window.__exportText = '';
+    URL.createObjectURL = (blob) => {
+      blobInfo = { size: blob.size, type: blob.type };
+      blob.text().then((t) => { window.__exportText = t; });
+      return 'blob:mock';
+    };
+    HTMLAnchorElement.prototype.click = function () { filename = this.download; };
+    document.querySelector('[data-series-export]').click();
+    const started = Date.now();
+    while (!filename && Date.now() - started < 10000) await new Promise((r) => setTimeout(r, 100));
+    URL.createObjectURL = origCreate;
+    HTMLAnchorElement.prototype.click = origClick;
+    // 等 blob 文本读完
+    for (let i = 0; i < 30 && !window.__exportText; i += 1) await new Promise((r) => setTimeout(r, 100));
+    return { filename, blobInfo, text: window.__exportText.slice(0, 400), full: window.__exportText };
+  })()`);
+  check('系列能导出成文件', /\.md$/.test(exported.filename || ''), JSON.stringify({ filename: exported.filename, blobInfo: exported.blobInfo }));
+  check('导出内容是 Markdown', /markdown/.test(exported.blobInfo?.type || ''), String(exported.blobInfo?.type));
+  check('导出含目录', /## 目录/.test(exported.text || ''), String(exported.text || '').slice(0, 80));
+  check('导出含两部标记', /共 2 部/.test(exported.full || ''), String(exported.full || '').slice(0, 120));
+  check('导出含副本正文', /入场须知/.test(exported.full || ''), '缺少正文');
+  check('导出含分部注释', exported.full.includes('第 2 部 / 共 2 部'), '缺少分部标记');
+  check('整份只有一个一级标题', (exported.full.match(/^# /gm) || []).length === 1, String((exported.full.match(/^# /gm) || []).length));
   // 清掉造出来的两部，后面的「删除云端副本」用例还要数卡片
   if (seriesCreated?.a && seriesCreated?.b) {
     await evaluate(`(async () => {
@@ -771,6 +800,9 @@ try {
   /* ignore */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
+
+
 
 
 

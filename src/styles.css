@@ -2187,3 +2187,6 @@ body[data-share-mode="true"] .preview-panel {
 .series-card-cover::after {
   background: linear-gradient(180deg, rgba(10,12,10,.42), rgba(13,15,13,.97));
 }
+
+/* 系列卡片上并排的两个小动作（导出 / 改名） */
+.series-card-head .series-rename + .series-rename { margin-left: 4px; }

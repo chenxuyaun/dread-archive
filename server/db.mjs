@@ -446,7 +446,7 @@ export function renameSeries(userId, caseKey, name) {
  * 系列是一棵树，玩家看到的是"这一支"，不是"所有同名副本"。
  * 所有权在 SQL 里卡死（user_id = ?），别人的系列拿不到。
  */
-export function seriesOf(userId, caseKey) {
+export function seriesOf(userId, caseKey, { withRecords = false } = {}) {
   const db = getDb();
   const byKey = new Map();
   const rows = db
@@ -512,7 +512,7 @@ export function seriesOf(userId, caseKey) {
     } catch {
       record = {};
     }
-    return {
+    const item = {
       caseKey: row.case_key,
       parentKey: row.parent_key,
       title: record.title || '未命名',
@@ -521,6 +521,9 @@ export function seriesOf(userId, caseKey) {
       createdAt: row.created_at,
       seriesName,
     };
+    // 导出全套时才带完整内容：时间线只要标题，多传几 KB 没必要
+    if (withRecords) item.record = record;
+    return item;
   });
 }
 
@@ -990,6 +993,7 @@ export function purgeGuestAccounts(beforeIso) {
   }
   return rows;
 }
+
 
 
 

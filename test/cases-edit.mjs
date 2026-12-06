@@ -252,6 +252,17 @@ console.log('== 系列链 ==');
     const otherTry = await other(`/api/cases/${child.json.caseKey}/series`, { method: 'PATCH', body: { name: '偷改' } });
     check('别人改不了系列名', otherTry.status === 404, String(otherTry.status));
   }
+  // 系列导出：full=1 要带完整记录，默认不带
+  {
+    const root = await owner('/api/cases', { method: 'POST', body: { record: { ...record, title: '导出首部' } } });
+    const child = await owner('/api/cases', { method: 'POST', body: { record: { ...record, title: '导出次部' }, parentKey: root.json.caseKey } });
+    const slim = await owner(`/api/cases/${child.json.caseKey}/series`);
+    const full = await owner(`/api/cases/${child.json.caseKey}/series?full=1`);
+    check('默认不返回完整记录', (slim.json?.series || []).every((x) => x.record === undefined), '泄露了 record');
+    check('full=1 带完整记录', (full.json?.series || []).every((x) => x.record && x.record.title), JSON.stringify((full.json?.series || []).map((x) => Boolean(x.record))));
+    check('导出记录内容完整', (full.json?.series || [])[0]?.record?.rules?.length > 0, '规则缺失');
+    check('导出按顺序', (full.json?.series || []).map((x) => x.title).join('>') === '导出首部>导出次部', (full.json?.series || []).map((x) => x.title).join('>'));
+  }
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 
 app.kill();
@@ -262,6 +273,7 @@ try {
   /* ignore */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 
 

@@ -1673,6 +1673,7 @@ function playbookView() {
                 <div class="series-card-head">
                   <strong class="series-card-name">${esc(item.name || item.title)}</strong>
                   <span class="series-count">${item.count} 部</span>
+                  <button class="series-rename" type="button" data-series-export="${esc(item.rootKey)}" title="把整个系列导成一个文件">导出</button>
                   <button class="series-rename" type="button" data-series-rename="${esc(item.rootKey)}" data-series-name="${esc(item.name || "")}" title="给系列起个名字">改名</button>
                 </div>
                 <ol class="series-card-list">
@@ -1745,6 +1746,39 @@ async function loadPlaybook() {
  * 就地换成一个输入框，Enter 保存、Esc 取消，行为可预期也好测。
  */
 document.addEventListener("click", async (event) => {
+  /** 导出整个系列：一次拿到全部记录，拼成一份带目录的 Markdown */
+  const exportBtn = event.target.closest("[data-series-export]");
+  if (exportBtn) {
+    if (exportBtn.dataset.busy === "1") return;
+    exportBtn.dataset.busy = "1";
+    try {
+      const res = await api(`/api/cases/${encodeURIComponent(exportBtn.dataset.seriesExport)}/series?full=1`);
+      const items = (res.data?.series || []).filter((item) => item.record);
+      if (!items.length) {
+        showToast("这个系列还没有可导出的内容。");
+        return;
+      }
+      const name = items[0]?.seriesName || items[0]?.title || "系列";
+      const lines = [`# ${name}`, `共 ${items.length} 部`, "", "## 目录", ""];
+      items.forEach((item, i) => lines.push(`${i + 1}. ${item.title}`));
+      lines.push("");
+      items.forEach((item, i) => {
+        lines.push("---", "");
+        lines.push(`<!-- 第 ${i + 1} 部 / 共 ${items.length} 部 -->`, "");
+        // 每部的标题降一级：整份文件只能有一个 H1（系列名）
+        lines.push(recordToText(item.record).replace(/^# /, "## "));
+        lines.push("");
+      });
+      downloadText(lines.join("\n"), `${name}.md`, "text/markdown;charset=utf-8");
+      showToast(`已导出 ${items.length} 部。`);
+    } catch {
+      showToast("导出失败，请重试。");
+    } finally {
+      exportBtn.dataset.busy = "";
+    }
+    return;
+  }
+
   const trigger = event.target.closest("[data-series-rename]");
   if (!trigger) return;
   const card = trigger.closest(".series-card");
@@ -3577,24 +3611,33 @@ async function copyCurrentRecord() {
  * 默认 .md：贴进笔记、Issue、wiki 都是现成排版；开团前想直接念，
  * 用任意编辑器打开就行，所以没有再单独做 .txt 按钮（多一个按钮反而难选）。
  */
-function downloadCurrentRecord(format = "md") {
-  const record = currentRecord;
-  if (!record) return;
-  const text = recordToText(record);
-  const isMarkdown = format === "md";
-  const safeTitle = String(record.title || "副本").replace(/[\\/:*?"<>|]/g, "").slice(0, 40);
-
-  const blob = new Blob([isMarkdown ? text : text], { type: isMarkdown ? "text/markdown;charset=utf-8" : "text/plain;charset=utf-8" });
+/**
+ * 把一个字符串存成文件下载。
+ *
+ * 单份导出和系列导出都走这里——两边各自拼一套 Blob/a 标签，
+ * 迟早有一边忘了 revoke 或者忘了过滤文件名里的非法字符。
+ */
+function downloadText(text, filename, mime = "text/markdown;charset=utf-8") {
+  const safe = String(filename || "副本").replace(/[\\/:*?"<>|]/g, "").slice(0, 60);
+  const blob = new Blob([text], { type: mime });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `${safeTitle || "副本"}.${isMarkdown ? "md" : "txt"}`;
+  link.download = safe;
   document.body.appendChild(link);
   link.click();
   link.remove();
   // 立刻 revoke 在某些浏览器会让下载中断，推迟一帧更稳
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  showToast(`已导出 ${link.download}`);
+  return safe;
+}
+
+function downloadCurrentRecord(format = "md") {
+  const record = currentRecord;
+  if (!record) return;
+  const isMarkdown = format === "md";
+  const name = downloadText(recordToText(record), `${record.title || "副本"}.${isMarkdown ? "md" : "txt"}`, isMarkdown ? "text/markdown;charset=utf-8" : "text/plain;charset=utf-8");
+  showToast(`已导出 ${name}`);
 }
 
 function bindCasebook() {
@@ -3817,6 +3860,7 @@ maybeRenderShareView()
   // 把参数从地址栏去掉，避免刷新时重复提示
   window.history.replaceState({}, "", window.location.pathname);
 })();
+
 
 
 

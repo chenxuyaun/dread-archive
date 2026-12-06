@@ -1963,7 +1963,8 @@ async function route(req, res) {
   if (seriesMatch && req.method === 'GET') {
     const actor = requireActor(req, res);
     if (!actor) return;
-    const chain = seriesOf(actor.user.id, seriesMatch[1]);
+    // full=1 时把每部的完整记录也带回来，供「导出全套」用
+    const chain = seriesOf(actor.user.id, seriesMatch[1], { withRecords: query.get('full') === '1' });
     sendJson(res, 200, { ok: true, series: chain });
     return;
   }
@@ -2178,6 +2179,7 @@ function shutdown(signal) {
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
+
 
 
 
