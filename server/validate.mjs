@@ -32,6 +32,40 @@ export function hasPlayableSignal(condition) {
   return ENDING_SIGNALS.some((pattern) => pattern.test(text));
 }
 
+/**
+ * 恐怖套话黑名单。
+ *
+ * 真实抽样里这些词几乎每份副本都会出现几次，堆在一起就是"AI 写的恐怖小说"
+ * 的典型味道。提示词里已经禁了，这里再做一次可观测的检查——
+ * 光靠提示词约束是希望，能检测出来才是约束。
+ */
+export const CLICHE_PHRASES = [
+  '头痛欲裂',
+  '忽明忽暗',
+  '静得可怕',
+  '诡异的微笑',
+  '没有五官',
+  '坠入深渊',
+  '刺破浓雾',
+  '空气凝固',
+  '脊背发凉',
+];
+
+/** 找出记录里用到的套话（返回去重后的词表） */
+export function clichesIn(record) {
+  const texts = [
+    record?.intro,
+    record?.mechanism,
+    record?.truth,
+    ...(record?.entities || []).map((e) => `${e?.form || ''}${e?.behavior || ''}${e?.tell || ''}`),
+    ...(record?.endings || []).map((e) => `${e?.text || ''}`),
+  ]
+    .filter((t) => typeof t === 'string' && t)
+    .join('\n');
+  if (!texts) return [];
+  return CLICHE_PHRASES.filter((phrase) => texts.includes(phrase));
+}
+
 /* ─────────────────────────────────────────── 解析 ───────────────────── */
 
 /** 模型经常包 ```json 或前后带话，先剥再截取 */
@@ -147,6 +181,15 @@ export function contentWarnings(record) {
   const rules = Array.isArray(record?.rules) ? record.rules : [];
   const endings = Array.isArray(record?.endings) ? record.endings : [];
 
+  // 套话检查：命中两条以上才提示，只中一条太常见，报了反而像噪音
+  const cliches = clichesIn(record);
+  if (cliches.length >= 2) {
+    warnings.push({
+      field: 'text',
+      kind: 'cliche',
+      message: `正文用了常见的恐怖套话：${cliches.join('、')}`,
+    });
+  }
   // 结局条件能不能被玩出来：一条都没有可判定信号时提示——这种副本打起来
   // 全是靠线索分档，玩家做什么都不会改变落到哪个结局
   const playable = endings.filter((ending) => hasPlayableSignal(ending?.condition));
@@ -499,6 +542,7 @@ export function describeFailure(failure) {
   };
   return map[failure.reason] || `${name}不合格`;
 }
+
 
 
 

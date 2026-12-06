@@ -540,8 +540,41 @@ console.log('== 结局信号：引擎与服务端同一张表 ==');
   );
   check('否定句也算可判定', hasPlayableSignal('没有看清规则就离开') === true);
 }
+console.log('== 套话检测 ==');
+{
+  const { clichesIn, CLICHE_PHRASES } = await import('../server/validate.mjs');
+  const mkRecord = (intro, form) => ({
+    intro,
+    mechanism: '每到整点，墙上的钟慢三秒。',
+    truth: '钟是老钟匠留下的。',
+    entities: [{ name: '值夜人', form, behavior: '沿楼梯巡视', tell: '影子慢半拍' }],
+    endings: [{ title: '好', condition: '照做规矩后离开', text: '你推开门。' }],
+  });
+
+  check('干净文本没有套话', clichesIn(mkRecord('你收到一张挂号单，编号 9527。', '穿旧制服，帽檐压得很低')).length === 0);
+  check('命中一个套话', clichesIn(mkRecord('走廊里灯光忽明忽暗。', 'f')).join(',') === '忽明忽暗');
+  check(
+    '命中的套话会去重列出',
+    clichesIn(mkRecord('你头痛欲裂，这里静得可怕。', '帽檐下没有五官')).length === 3,
+    JSON.stringify(clichesIn(mkRecord('你头痛欲裂，这里静得可怕。', '帽檐下没有五官')))
+  );
+  check('黑名单非空', CLICHE_PHRASES.length >= 5, String(CLICHE_PHRASES.length));
+
+  const noisy = {
+    intro: '走廊里灯光忽明忽暗，你头痛欲裂。',
+    mechanism: '每到整点，墙上的钟慢三秒。',
+    truth: '钟是老钟匠留下的。',
+    rules: ['照做规矩 a', '看清线索 b'],
+    entities: [{ name: 'e', form: 'f', behavior: 'b', tell: 't' }],
+    endings: [{ title: '好', condition: '照做规矩后离开', text: '你推开门。' }],
+  };
+  const ws = contentWarnings(noisy);
+  check('套话会进内容自检', ws.some((w) => w.kind === 'cliche'), JSON.stringify(ws.map((w) => w.kind)));
+  check('套话警告说清是哪些词', ws.find((w) => w.kind === 'cliche')?.message.includes('忽明忽暗'), String(ws.find((w) => w.kind === 'cliche')?.message));
+}
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 process.exit(fail === 0 ? 0 : 1);
+
 
 
 
