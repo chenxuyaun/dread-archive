@@ -871,6 +871,8 @@ function startSeries() {
   const entities = (record.entities || []).map((e) => e.name).filter(Boolean).slice(0, 3);
 
   pendingSeries = {
+    // 父副本 key：服务端据此把续作挂到系列树上（会校验归属）
+    parentKey: currentCaseKey || null,
     title: record.title || "",
     place: record.place || "",
     entities,
@@ -1068,6 +1070,43 @@ function showContentWarnings(warnings) {
   box.innerHTML =
     `<span class="warn-label">自检提示</span>` +
     list.map((w) => `<p>${esc(w.message)}</p>`).join("");
+}
+
+/**
+ * 系列时间线：显示这条副本所在的整条链。
+ *
+ * 只在有 parentKey 或确实查到多条时才显示——孤副本不该出现一个空的系列块。
+ */
+async function loadSeriesChain() {
+  const box = document.querySelector("#series-chain");
+  if (!box) return;
+  if (!currentCaseKey || !isLoggedIn()) {
+    box.hidden = true;
+    return;
+  }
+  try {
+    const res = await api(`/api/cases/${encodeURIComponent(currentCaseKey)}/series`);
+    const chain = res.data?.series || [];
+    if (chain.length < 2) {
+      box.hidden = true;
+      box.innerHTML = "";
+      return;
+    }
+    const index = chain.findIndex((item) => item.caseKey === currentCaseKey);
+    box.hidden = false;
+    box.innerHTML =
+      `<div class="series-chain-head"><span>系列 · 共 ${chain.length} 部</span><small>当前第 ${index + 1} 部</small></div>` +
+      `<ol class="series-chain-list">` +
+      chain
+        .map((item, i) => {
+          const current = item.caseKey === currentCaseKey;
+          return `<li class="${current ? "is-current" : ""}"><span class="series-order">${String(i + 1).padStart(2, "0")}</span><span class="series-title">${esc(item.title)}</span><small>${esc(item.place || "")}</small></li>`;
+        })
+        .join("") +
+      `</ol>`;
+  } catch {
+    box.hidden = true;
+  }
 }
 /** 个人最佳那一行 */
 function bestLineText() {
@@ -1673,9 +1712,15 @@ let currentCaseKey = null;
 
 /** 把当前副本存到账号下，返回 caseKey */
 async function persistCase(record) {
-  const res = await api("/api/cases", { method: "POST", body: { record } });
+  const res = await api("/api/cases", {
+    method: "POST",
+    // 续作要挂到前作上：服务端会校验父副本确实属于自己
+    body: { record, ...(pendingSeries?.parentKey ? { parentKey: pendingSeries.parentKey } : {}) },
+  });
   if (!res.data?.ok) return null;
   currentCaseKey = res.data.caseKey;
+  // 存住了就消耗掉续作上下文，下一次生成才是全新的一份
+  if (pendingSeries) clearSeries();
   await syncCloudCases();
   return currentCaseKey;
 }
@@ -2766,7 +2811,8 @@ function previewMarkup(record = currentRecord, options = {}) {
       <p class="preview-task"><span>进入目标</span><strong id="case-task">${esc(record.task)}</strong></p>
       <p class="preview-story" id="case-intro">${esc(record.intro)}</p>
       <div id="case-art">${art}</div>
-      ${share ? "" : `<div class="preview-collection" id="case-collection" hidden></div>`}
+      ${share ? "" : `<div class="preview-collection" id="case-collection" hidden></div>
+      <div class="series-chain" id="series-chain" hidden></div>`}
       <section class="preview-features"><div class="features-heading"><h3>副本特色</h3><small>CASE SIGNALS</small></div><div class="feature-row"><span class="feature-mark">01</span><div><strong id="case-source">异常机制 · ${esc(record.fear)}</strong><p id="case-mechanism">${esc(record.mechanism)}</p></div></div><div class="feature-row"><span class="feature-mark">02</span><div><strong>隐藏真相</strong><p id="case-truth">${esc(record.truth)}</p></div></div></section>
       <div id="case-entities">${entitiesMarkup(record.entities)}</div>
       <div id="case-choices">${choicesMarkup(record.keyChoices)}</div>
@@ -3520,7 +3566,10 @@ function bindCasebook() {
       const labels = { preset: "已打开预设档案。", cloud: "已打开云端档案。", saved: "已打开收藏档案。", history: "已打开历史档案。" };
       showToast(labels[target.kind] || "已打开档案。");
       // 云端副本：把生成过的配图挂回去，不重新生成
-      if (target.kind === "cloud" && target.caseKey) loadCaseImages(target.caseKey);
+      if (target.kind === "cloud" && target.caseKey) {
+        loadCaseImages(target.caseKey);
+        loadSeriesChain();
+      }
     }
   }));
 }
@@ -3676,6 +3725,10 @@ maybeRenderShareView()
   // 把参数从地址栏去掉，避免刷新时重复提示
   window.history.replaceState({}, "", window.location.pathname);
 })();
+
+
+
+
 
 
 

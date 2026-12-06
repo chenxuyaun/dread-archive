@@ -2115,3 +2115,16 @@ body[data-share-mode="true"] .preview-panel {
   color: #9c918a; font: 10px var(--mono); cursor: pointer;
 }
 .series-banner .series-clear:hover { border-color: #b8797a; color: #d3a8a5; }
+
+/* 系列时间线 */
+.series-chain { margin: 14px 0 2px; }
+.series-chain[hidden] { display: none; }
+.series-chain-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid rgba(122,150,120,.32); }
+.series-chain-head span { color: #b8c9b4; font: 13px var(--serif); letter-spacing: .04em; }
+.series-chain-head small { color: #8f8a80; font: 10px var(--mono); }
+.series-chain-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; }
+.series-chain-list li { display: grid; grid-template-columns: 22px minmax(0,1fr) auto; gap: 8px; align-items: baseline; padding: 3px 0; color: #8f8a80; font: 11.5px var(--serif); }
+.series-chain-list li.is-current { color: #d8d2c4; }
+.series-chain-list li.is-current .series-order { color: #8fae8b; }
+.series-order { color: #6f6a63; font: 10px var(--mono); }
+.series-chain-list small { color: #7d7870; font: 10px var(--mono); }

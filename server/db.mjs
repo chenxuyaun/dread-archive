@@ -156,8 +156,16 @@ function migrate(d) {
   ensureColumn(d, 'cases', 'updated_at', 'TEXT');
   // 每日副本要按天归档对局
   ensureColumn(d, 'plays', 'challenge_day', 'TEXT');
+  /**
+   * 系列：续作要能挂到前作上。
+   *
+   * 存父副本的 case_key——不是系列名。系列是一棵树，父子关系比"给个名字"
+   * 更准：改名不会断链，也能直接查出"这一支的所有续作"。
+   */
+  ensureColumn(d, 'cases', 'parent_key', 'TEXT');
   // 索引必须等列补好再建：老库上先建索引会报 "no such column"
   d.exec('CREATE INDEX IF NOT EXISTS idx_plays_day ON plays(challenge_day, created_at DESC)');
+  d.exec('CREATE INDEX IF NOT EXISTS idx_cases_parent ON cases(parent_key)');
 }
 
 export function getDb() {
@@ -297,10 +305,90 @@ export function purgeOldOauthStates() {
 
 /* ─────────────────────────────────────────── 副本 ───────────────────── */
 
-export function insertCase({ caseKey, userId, record }) {
+export function insertCase({ caseKey, userId, record, parentKey = null }) {
   getDb()
-    .prepare('INSERT INTO cases (case_key, user_id, record, created_at) VALUES (?, ?, ?, ?)')
-    .run(caseKey, userId, JSON.stringify(record), nowIso());
+    .prepare('INSERT INTO cases (case_key, user_id, record, created_at, parent_key) VALUES (?, ?, ?, ?, ?)')
+    .run(caseKey, userId, JSON.stringify(record), nowIso(), parentKey || null);
+}
+
+/**
+ * 查一条副本所属的整条系列链。
+ *
+ * 从当前这条往上找到根，再往下把同根的所有续作取出来——
+ * 系列是一棵树，玩家看到的是"这一支"，不是"所有同名副本"。
+ * 所有权在 SQL 里卡死（user_id = ?），别人的系列拿不到。
+ */
+export function seriesOf(userId, caseKey) {
+  const db = getDb();
+  const byKey = new Map();
+  const rows = db
+    .prepare(
+      `WITH RECURSIVE chain(case_key, parent_key, depth) AS (
+         SELECT case_key, parent_key, 0 FROM cases WHERE case_key = ? AND user_id = ?
+         UNION
+         SELECT c.case_key, c.parent_key, chain.depth + 1
+           FROM cases c JOIN chain ON c.case_key = chain.parent_key
+          WHERE c.user_id = ?
+       )
+       SELECT case_key FROM chain`
+    )
+    .all(caseKey, userId, userId);
+  for (const row of rows) byKey.set(row.case_key, true);
+
+  // 找出这批里的根（parent 不在集合内或为空）
+  const keys = [...byKey.keys()];
+  const placeholders = keys.map(() => '?').join(',');
+  const detail = keys.length
+    ? db
+        .prepare(`SELECT case_key, parent_key, record, created_at FROM cases WHERE user_id = ? AND case_key IN (${placeholders})`)
+        .all(userId, ...keys)
+    : [];
+  if (!detail.length) return [];
+
+  const info = new Map(
+    detail.map((row) => {
+      let record = {};
+      try {
+        record = JSON.parse(row.record);
+      } catch {
+        record = {};
+      }
+      return [row.case_key, { caseKey: row.case_key, parentKey: row.parent_key, title: record.title || '未命名', createdAt: row.created_at }];
+    })
+  );
+  const rootKey = [...info.values()].find((v) => !v.parentKey || !info.has(v.parentKey))?.caseKey;
+
+  // 从根往下展开整棵树（只限这名用户的副本）
+  const descendants = db
+    .prepare(
+      `WITH RECURSIVE tree(case_key, depth) AS (
+         SELECT ? , 0
+         UNION
+         SELECT c.case_key, tree.depth + 1 FROM cases c JOIN tree ON c.parent_key = tree.case_key WHERE c.user_id = ?
+       )
+       SELECT c.case_key, c.parent_key, c.record, c.created_at
+         FROM cases c JOIN tree ON c.case_key = tree.case_key
+        WHERE c.user_id = ?
+        ORDER BY tree.depth ASC, c.created_at ASC`
+    )
+    .all(rootKey, userId, userId);
+
+  return descendants.map((row) => {
+    let record = {};
+    try {
+      record = JSON.parse(row.record);
+    } catch {
+      record = {};
+    }
+    return {
+      caseKey: row.case_key,
+      parentKey: row.parent_key,
+      title: record.title || '未命名',
+      place: record.place || '',
+      difficulty: record.difficulty || '',
+      createdAt: row.created_at,
+    };
+  });
 }
 
 export function listCases(userId, limit = 50) {
@@ -767,3 +855,4 @@ export function purgeGuestAccounts(beforeIso) {
   }
   return rows;
 }
+

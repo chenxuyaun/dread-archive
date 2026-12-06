@@ -197,6 +197,35 @@ console.log('== 越权 ==');
   check('游客能编辑自己的副本', guestEdit.json?.ok === true, JSON.stringify(guestEdit.json).slice(0, 120));
 }
 
+console.log('== 系列链 ==');
+{
+  // 复用同一个 owner 客户端建一条 3 部曲
+  const makeCase = async (title, parentKey = null) => {
+    const body = { record: { ...record, title } };
+    if (parentKey) body.parentKey = parentKey;
+    return owner('/api/cases', { method: 'POST', body });
+  };
+
+  const root = await makeCase('系列第一部');
+  const second = await makeCase('系列第二部', root.json.caseKey);
+  const third = await makeCase('系列第三部', second.json.caseKey);
+
+  const res = await owner(`/api/cases/${third.json.caseKey}/series`);
+  check('系列接口可用', res.json?.ok === true, JSON.stringify(res.json).slice(0, 100));
+  const chain = res.json?.series || [];
+  check('查出整条链', chain.length === 3, String(chain.length));
+  check('按顺序排列', chain.map((c) => c.title).join('|') === '系列第一部|系列第二部|系列第三部', chain.map((c) => c.title).join('|'));
+  check('中间节点也返回全链', (await owner(`/api/cases/${second.json.caseKey}/series`)).json?.series?.length === 3);
+
+  // 越权：别人查不到
+  const otherSeries = await other(`/api/cases/${third.json.caseKey}/series`);
+  check('别人查不到这条系列', (otherSeries.json?.series || []).length === 0, JSON.stringify(otherSeries.json?.series));
+
+  // 父副本不属于自己时不该挂上
+  const foreign = await other('/api/cases', { method: 'POST', body: { record: { ...record, title: '别人的副本' } } });
+  const sneaky = await makeCase('偷偷挂载', foreign.json.caseKey);
+  check('不接受别人的父副本', sneaky.json?.parentKey === null, JSON.stringify(sneaky.json));
+}
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 
 app.kill();
@@ -207,4 +236,6 @@ try {
   /* ignore */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
+
 

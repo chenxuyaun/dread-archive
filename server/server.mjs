@@ -40,7 +40,7 @@ import {
 } from './catalog.mjs';
 import { SYSTEM_PROMPT, buildUserPrompt } from './prompt.mjs';
 import { extractJson, validateRecord, describeFailure, salvageRecord, contentWarnings } from './validate.mjs';
-import { openDb, uuid, listCases, insertCase, findCaseForUser, updateCaseForUser, deleteCaseForUser, upsertImage, listImages, findImage, findUserById, findUserByUsername, findUserByLinuxdoSub, createUser, touchLogin, bindLinuxdo, saveOauthState, takeOauthState, purgeGuestAccounts, takeDailyUsage, readDailyUsage, purgeUsageBefore, insertPlay, listPlays, playStats, casePopularity, unlockedEndings, listPlaysByDay, dailyStats, bestPlayForCase, bestPlayForDay, playSummary, dailySummary, findActiveShare, createShare, revokeShares, findSharePayload, incrementShareViews } from './db.mjs';
+import { openDb, uuid, listCases, insertCase, findCaseForUser, updateCaseForUser, deleteCaseForUser, upsertImage, listImages, findImage, findUserById, findUserByUsername, findUserByLinuxdoSub, createUser, touchLogin, bindLinuxdo, saveOauthState, takeOauthState, purgeGuestAccounts, takeDailyUsage, readDailyUsage, purgeUsageBefore, insertPlay, listPlays, playStats, casePopularity, unlockedEndings, listPlaysByDay, dailyStats, bestPlayForCase, bestPlayForDay, playSummary, dailySummary, findActiveShare, createShare, revokeShares, findSharePayload, incrementShareViews, seriesOf } from './db.mjs';
 import {
   register as registerUser,
   login as loginUser,
@@ -1183,10 +1183,26 @@ async function handleCasesCreate(req, res, user, isGuest = false) {
     return;
   }
 
+  /**
+   * 续作可以挂到前作上。
+   *
+   * 只认"属于同一个人的父副本"：别人的 key 传进来当父节点，
+   * 会变成一条指向不存在副本的链接，系列查询就拿不到了——
+   * 这里显式校验，避免把用户数据串起来。
+   */
+  let parentKey = null;
+  if (typeof body.parentKey === 'string' && body.parentKey.trim()) {
+    const candidate = findCaseForUser(body.parentKey.trim(), user.id);
+    // findCaseForUser 返回的是展开后的 record（带 caseKey），不是原始行
+    if (candidate?.caseKey) parentKey = candidate.caseKey;
+  }
+
   const caseKey = uuid();
-  insertCase({ caseKey, userId: user.id, record });
-  console.log(`[dread] 保存副本 user=${user.username}${isGuest ? '(游客)' : ''} key=${caseKey}`);
-  sendJson(res, 200, { ok: true, caseKey });
+  insertCase({ caseKey, userId: user.id, record, parentKey });
+  console.log(
+    `[dread] 保存副本 user=${user.username}${isGuest ? '(游客)' : ''} key=${caseKey}${parentKey ? ` parent=${parentKey}` : ''}`
+  );
+  sendJson(res, 200, { ok: true, caseKey, parentKey });
 }
 
 function handleCaseDelete(req, res, user, caseKey) {
@@ -1796,6 +1812,18 @@ async function serveStatic(req, res, pathname) {
 /* ─────────────────────────────────────────── 路由 ───────────────────── */
 
 const server = http.createServer(async (req, res) => {
+  /**
+   * 兜住同步抛出：路由里万一有 bug（比如漏了 import、调用 undefined），
+   * 不能让请求挂在那儿等超时。至少回一个 500，客户端能立刻看到失败。
+   */
+  try {
+    await route(req, res);
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+async function route(req, res) {
   const url = new URL(req.url || '/', 'http://localhost');
   const pathname = url.pathname;
   const query = url.searchParams;
@@ -1930,6 +1958,15 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  /* ── 系列：一条副本的整条续作链 ── */
+  const seriesMatch = pathname.match(/^\/api\/cases\/([A-Za-z0-9-]+)\/series$/);
+  if (seriesMatch && req.method === 'GET') {
+    const actor = requireActor(req, res);
+    if (!actor) return;
+    const chain = seriesOf(actor.user.id, seriesMatch[1]);
+    sendJson(res, 200, { ok: true, series: chain });
+    return;
+  }
   /* ── 对局记录（游客也记，方便看自己战绩）── */
   if (pathname === '/api/plays/summary') {
     const actor = requireActor(req, res);
@@ -2025,7 +2062,7 @@ const server = http.createServer(async (req, res) => {
       res.end('500');
     }
   });
-});
+}
 
 /** 统一的兜底错误处理：不把堆栈和内部信息回给浏览器 */
 function fail(res, err, isRedirect = false) {
@@ -2040,6 +2077,18 @@ function fail(res, err, isRedirect = false) {
 
 process.on('unhandledRejection', (err) => {
   console.error(`[dread] unhandledRejection: ${String(err?.message || err)}`);
+});
+
+/**
+ * 同步路由里抛的异常必须当场回 500。
+ *
+ * 这条是补坑：series 路由漏了 import，调用 undefined 直接抛 TypeError。
+ * 请求处理器是 async 的，抛出去只会进 unhandledRejection 日志，
+ * 但 res 从没结束——客户端要一直等到 5 分钟超时。用户看到的是"卡住了"，
+ * 日志里却只有一行无关紧要的告警。
+ */
+process.on('uncaughtException', (err) => {
+  console.error(`[dread] uncaughtException: ${String(err?.stack || err).slice(0, 400)}`);
 });
 
 server.listen(CFG.port, process.env.HOST || '127.0.0.1', () => {
@@ -2106,6 +2155,11 @@ function shutdown(signal) {
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
+
+
+
+
+
 
 
 
