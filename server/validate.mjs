@@ -7,6 +7,31 @@
 
 import { imageForPlace } from './catalog.mjs';
 
+/* ─────────────────────────────────────────── 结局信号 ─────────────────── */
+
+/**
+ * 试玩引擎判定结局落点时认的几组关键词。
+ *
+ * 这里和 `src/play-engine.mjs` 的 `endingMatchScore` 是**同一张表的两份实现**：
+ * 前端跑判定，服务端只做"这份副本能不能被玩"的提示，两边不能各写各的。
+ * 两边一致性由 selftest 的「结局信号表与引擎一致」那条用例盯着，
+ * 改关键词必须两边一起改，否则那条用例会红。
+ */
+export const ENDING_SIGNALS = [
+  /照做|守规矩|按规则|规矩/,
+  /看清|观察|线索/,
+  /冒进|强闯|冒险|押上|闯过/,
+  /稳妥|谨慎/,
+  /道具|残片|随身/,
+];
+
+/** 条件里有没有可判定信号（否定句也算有——它表达的是"没做到"，同样可判定） */
+export function hasPlayableSignal(condition) {
+  const text = String(condition || '');
+  if (!text) return false;
+  return ENDING_SIGNALS.some((pattern) => pattern.test(text));
+}
+
 /* ─────────────────────────────────────────── 解析 ───────────────────── */
 
 /** 模型经常包 ```json 或前后带话，先剥再截取 */
@@ -122,6 +147,16 @@ export function contentWarnings(record) {
   const rules = Array.isArray(record?.rules) ? record.rules : [];
   const endings = Array.isArray(record?.endings) ? record.endings : [];
 
+  // 结局条件能不能被玩出来：一条都没有可判定信号时提示——这种副本打起来
+  // 全是靠线索分档，玩家做什么都不会改变落到哪个结局
+  const playable = endings.filter((ending) => hasPlayableSignal(ending?.condition));
+  if (endings.length > 0 && playable.length === 0) {
+    warnings.push({
+      field: 'endings',
+      kind: 'unplayable',
+      message: '所有结局的达成条件都没有可判定的做法（照做规矩／看清线索／冒进／稳妥／道具），试玩时这条不会影响落点',
+    });
+  }
   // 2. 结局条件是否踩到规则：每个结局至少该和一条规则有交集
   //    「按规则…」「遵守全部…」这类总结式条件天然不点名具体规则，
   //    真模型实测里最佳结局就是这么写的，不该算脱节。
@@ -464,6 +499,7 @@ export function describeFailure(failure) {
   };
   return map[failure.reason] || `${name}不合格`;
 }
+
 
 
 

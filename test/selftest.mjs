@@ -419,8 +419,8 @@ console.log('== 内容自检（扣题）==');
     mechanism: '钟楼每十三分钟把走廊恢复成刚进门时的样子。',
     rules: ['第一次钟响时先翻看值班簿', '沿着有月光的楼梯往下走', '不要在钟室里停留超过一个完整周期'],
     endings: [
-      { title: '准点离场', condition: '在第二次钟响前核对完值班簿并从有月光的楼梯下行' },
-      { title: '多出来的一轮', condition: '在钟室里停留超过一个完整周期' },
+      { title: '准点离场', condition: '照做完三条规矩、看清线索后从有月光的楼梯下行' },
+      { title: '多出来的一轮', condition: '没有看清线索就冒进，在钟室里停留超过一个完整周期' },
     ],
     entities: [{ name: '值夜人', form: '沿钟楼环形楼梯巡视', behavior: '遇人即停' }],
   };
@@ -502,8 +502,47 @@ console.log('== 每日副本的跨天边界 ==');
   try { beijingDayKey('not-a-date'); } catch { threw = true; }
   check('非法输入抛错而不是静默返回错日期', threw === true);
 }
+console.log('== 结局信号：引擎与服务端同一张表 ==');
+{
+  const { endingMatchScore } = await import('../src/play-engine.mjs');
+  const { hasPlayableSignal } = await import('../server/validate.mjs');
+
+  const baseRun = {
+    record: { rules: ['a', 'b'], endings: [] },
+    status: 'playing',
+    clue: 0,
+    ruleCursor: 0,
+    stance: 0,
+    cost: 0,
+    items: [],
+    sanity: 10,
+    time: 10,
+  };
+
+  // 五组信号互斥，所以要各自造一局来对
+  const cases = [
+    ['规矩', { ...baseRun, ruleCursor: 2 }, '照做完两条规矩后离开'],
+    ['线索', { ...baseRun, clue: 5 }, '看清线索再下楼'],
+    ['冒进', { ...baseRun, stance: -1 }, '冒进闯进钟室'],
+    ['稳妥', { ...baseRun, stance: 1, cost: 0 }, '全程稳妥，一步没赌'],
+    ['道具', { ...baseRun, items: [{ name: 'x' }] }, '带着残片离开'],
+  ];
+  for (const [name, run, condition] of cases) {
+    const engine = endingMatchScore({ condition }, run) > 0;
+    const server = hasPlayableSignal(condition);
+    check(`${name}信号两边一致`, engine === true && server === true, `engine=${engine} server=${server}`);
+  }
+
+  const plain = '第二次钟响前核对完值班簿';
+  check(
+    '没有信号时两边都判否',
+    endingMatchScore({ condition: plain }, baseRun) === 0 && hasPlayableSignal(plain) === false
+  );
+  check('否定句也算可判定', hasPlayableSignal('没有看清规则就离开') === true);
+}
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 process.exit(fail === 0 ? 0 : 1);
+
 
 
 
