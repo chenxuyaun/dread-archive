@@ -102,6 +102,10 @@ await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, de
 await send('Page.navigate', { url });
 await sleep(3000);
 
+// 首次访问会弹引导层，挡住后面的所有点击；截图前先关掉
+await evaluate(`document.querySelector('[data-welcome="start"]')?.click()`);
+await sleep(300);
+
 console.log('== 登录 ==');
 await evaluate(`document.querySelector('[data-nav="account"]').click()`);
 await sleep(800);

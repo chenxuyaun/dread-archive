@@ -1668,7 +1668,8 @@ function playbookView() {
         <div class="series-grid">
           ${series
             .map(
-              (item) => `<article class="series-card" data-series-root="${esc(item.rootKey)}">
+              (item) => `<article class="series-card${item.coverUrl ? " has-cover" : ""}" data-series-root="${esc(item.rootKey)}">
+                ${item.coverUrl ? `<div class="series-card-cover"><img src="${esc(item.coverUrl)}" alt="" loading="lazy" /></div>` : ""}
                 <div class="series-card-head">
                   <strong class="series-card-name">${esc(item.name || item.title)}</strong>
                   <span class="series-count">${item.count} 部</span>

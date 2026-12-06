@@ -319,6 +319,8 @@ console.log('== 战绩册汇总 ==');
     check('系列按根归组', Boolean(hit), JSON.stringify(series.map((s) => s.title)));
     check('系列含三部', hit?.count === 3, String(hit?.count));
     check('系列顺序正确', hit?.titles?.join('>') === '系列甲>系列乙>系列丙', hit?.titles?.join('>'));
+    check('系列带封面字段', hit !== undefined && 'coverUrl' in hit, JSON.stringify(hit && Object.keys(hit)));
+    check('没有配图时封面为空', hit?.coverUrl === null, String(hit?.coverUrl));
   }
   const otherSummary = await other('/api/plays/summary');
   const mine = new Set((otherSummary.json?.cases || []).map((i) => i.caseKey));
@@ -343,6 +345,7 @@ try {
   /* ignore */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 
 

@@ -326,7 +326,14 @@ export function insertCase({ caseKey, userId, record, parentKey = null }) {
  */
 export function seriesOverview(userId) {
   const rows = getDb()
-    .prepare('SELECT case_key, parent_key, record, created_at, series_name FROM cases WHERE user_id = ? ORDER BY created_at ASC')
+    .prepare(
+      `SELECT c.case_key, c.parent_key, c.record, c.created_at, c.series_name,
+              EXISTS(SELECT 1 FROM images i
+                      WHERE i.case_key = c.case_key AND i.target = 'scene' AND i.status = 'ready') AS has_scene
+         FROM cases c
+        WHERE c.user_id = ?
+        ORDER BY c.created_at ASC`
+    )
     .all(userId);
 
   const byKey = new Map();
@@ -341,6 +348,7 @@ export function seriesOverview(userId) {
       caseKey: row.case_key,
       parentKey: row.parent_key || null,
       seriesName: row.series_name || null,
+      hasScene: Boolean(row.has_scene),
       title: record.title || '未命名',
       place: record.place || '',
       createdAt: row.created_at,
@@ -391,6 +399,8 @@ export function seriesOverview(userId) {
       title: rootItem.title,
       place: rootItem.place,
       count: ordered.length,
+      // 封面用首部的场景图：一套作品该有一张统一的图
+      coverUrl: rootItem.hasScene ? `/media/${root}/scene` : null,
       titles: ordered.map((i) => i.title),
       lastAt: ordered.map((i) => i.createdAt).sort().pop(),
     });
@@ -980,6 +990,7 @@ export function purgeGuestAccounts(beforeIso) {
   }
   return rows;
 }
+
 
 
 

@@ -2168,3 +2168,22 @@ body[data-share-mode="true"] .preview-panel {
   color: #9db898; font: 9.5px var(--mono); cursor: pointer;
 }
 .series-rename-form button:hover { border-color: #a8c9a3; color: #c5dcc1; }
+
+/* 系列封面：用首部场景图，一套作品一张图 */
+.series-card { overflow: hidden; padding: 0; }
+.series-card-cover { position: relative; height: 84px; overflow: hidden; }
+.series-card-cover img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: .78; }
+.series-card-cover::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(180deg, rgba(10,12,10,.15), rgba(13,15,13,.92));
+}
+.series-card-head { padding: 13px 15px 0; }
+.series-card.has-cover .series-card-head { margin-top: -18px; position: relative; z-index: 1; padding-top: 0; }
+.series-card-list { padding: 0 15px; }
+.series-card-foot { padding: 0 15px 13px; }
+
+/* 封面压暗：生成的场景图偏亮，直接铺会跳出暗色主题 */
+.series-card-cover img { opacity: .55; filter: saturate(.85) contrast(1.05); }
+.series-card-cover::after {
+  background: linear-gradient(180deg, rgba(10,12,10,.42), rgba(13,15,13,.97));
+}
