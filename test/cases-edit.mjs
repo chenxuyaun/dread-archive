@@ -306,6 +306,22 @@ console.log('== 系列链 ==');
     const relogin = await tmp('/api/auth/login', { method: 'POST', body: { username: uname, password: 'del-pass-123' } });
     check('注销后登不上', relogin.status === 401 || relogin.json?.ok === false, JSON.stringify(relogin.json));
   }
+  // 删除系列中间那部：后面的续作要自动接到上一层，系列不能散
+  {
+    const a = await owner('/api/cases', { method: 'POST', body: { record: { ...record, title: '断链首部' } } });
+    const b = await owner('/api/cases', { method: 'POST', body: { record: { ...record, title: '断链中部' }, parentKey: a.json.caseKey } });
+    const c = await owner('/api/cases', { method: 'POST', body: { record: { ...record, title: '断链尾部' }, parentKey: b.json.caseKey } });
+
+    const del = await owner(`/api/cases/${b.json.caseKey}`, { method: 'DELETE' });
+    check('删除返回带文件数', del.json?.ok === true && typeof del.json?.removedFiles === 'number', JSON.stringify(del.json));
+
+    const chain = await owner(`/api/cases/${c.json.caseKey}/series`);
+    const titles = (chain.json?.series || []).map((x) => x.title).join('>');
+    check('删中间后系列不断链', titles === '断链首部>断链尾部', titles);
+    const summary = await owner('/api/plays/summary');
+    const hit = (summary.json?.series || []).find((s) => s.rootKey === a.json.caseKey);
+    check('删中间后仍是系列', hit?.count === 2, JSON.stringify(hit?.count));
+  }
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 
 app.kill();
@@ -316,6 +332,7 @@ try {
   /* ignore */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 
 

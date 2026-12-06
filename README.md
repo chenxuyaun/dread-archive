@@ -313,6 +313,34 @@ endings[] / reward / cost / image / id / label / source / generatedAt`。
 > 改成直接读库里的 `password_hash` 后才正确。测试里专门有「密码不对不删」
 > 和「两次失败后账号还在」两条断言盯着。
 
+### 删除副本的两条不变量
+
+删一份副本看起来只是 `DELETE FROM cases`，但有两件事必须在删行之前做完，
+否则数据会悄悄烂掉。这两条是第 27 轮全站自查时补的：
+
+**1. 子副本要接到上一层**
+
+删掉系列中间那部，后面的续作 `parent_key` 会指向一个不存在的 key。
+实测后果是整条系列直接散架：
+
+```
+删除前: 首部 → 中部 → 尾部
+删中部后（修复前）: 尾部        ← 系列数从 1 变 0
+删中部后（修复后）: 首部 → 尾部
+```
+
+修复就是删之前 `UPDATE cases SET parent_key = 父的父 WHERE parent_key = 自己`。
+
+**2. 配图文件要跟着删**
+
+`images` 行会随 `cases` 级联删除，但磁盘上的文件不会。之前每删一份带图的副本，
+`data/images/<caseKey>/` 就一直躺在那儿没人引用。现在 `deleteCaseForUser()`
+在删行前把 `file` 路径收集出来，由调用方逐个 `unlink`，响应里带 `removedFiles`。
+
+游客清理（`purgeGuestAccounts`）有同样的问题——它每 6 小时跑一次，删的是七天前的
+游客账号。以前只删行不删文件，游客生成的图会永久堆在磁盘上。现在它同时返回
+`{ rows, files }`，由服务器启动时统一清理。
+
 ### linux.do 登录（OpenID Connect）
 
 linux.do 的 Connect 是标准 OIDC，实现走授权码 + PKCE：

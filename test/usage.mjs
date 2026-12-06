@@ -255,8 +255,9 @@ console.log('== 游客清理会带走用量行 ==');
   const script = `
     import { openDb, purgeGuestAccounts } from './server/db.mjs';
     openDb(${JSON.stringify(join(DATA_DIR, 'dread.db'))});
-    const removed = purgeGuestAccounts(new Date(Date.now() + 86400000).toISOString());
-    console.log('removed=' + removed.length);
+    const { rows, files } = purgeGuestAccounts(new Date(Date.now() + 86400000).toISOString());
+    console.log('removed=' + rows.length);
+    console.log('files=' + files.length);
   `;
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
     cwd: process.cwd(),
@@ -308,3 +309,4 @@ try {
   /* ignore */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+

@@ -1207,8 +1207,21 @@ async function handleCasesCreate(req, res, user, isGuest = false) {
 }
 
 function handleCaseDelete(req, res, user, caseKey) {
-  const removed = deleteCaseForUser(caseKey, user.id);
-  sendJson(res, 200, { ok: true, removed });
+  const { removed, files } = deleteCaseForUser(caseKey, user.id);
+  // 图片文件不在库里，行删完就查不到了，所以由 db 层先把路径带出来
+  let removedFiles = 0;
+  for (const rel of files) {
+    try {
+      const abs = normalize(join(IMAGE_DIR, rel));
+      if (abs.startsWith(IMAGE_DIR + sep) && existsSync(abs)) {
+        unlinkSync(abs);
+        removedFiles += 1;
+      }
+    } catch {
+      /* 单个文件删不掉不影响副本已经删掉这件事 */
+    }
+  }
+  sendJson(res, 200, { ok: true, removed, removedFiles });
 }
 
 /* ─────────────────────────────────────────── 配图 ───────────────────── */
@@ -2202,8 +2215,22 @@ server.listen(CFG.port, process.env.HOST || '127.0.0.1', () => {
   const purgeGuests = () => {
     try {
       const cutoff = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
-      const removed = purgeGuestAccounts(cutoff);
+      const { rows: removed, files } = purgeGuestAccounts(cutoff);
       if (removed.length) console.log(`[dread] 清理游客账号 ${removed.length} 个`);
+      // 游客的图也要跟着删，否则磁盘上会一直堆着没人引用的文件
+      let goneFiles = 0;
+      for (const rel of files) {
+        try {
+          const abs = normalize(join(IMAGE_DIR, rel));
+          if (abs.startsWith(IMAGE_DIR + sep) && existsSync(abs)) {
+            unlinkSync(abs);
+            goneFiles += 1;
+          }
+        } catch {
+          /* 单个删不掉不算失败 */
+        }
+      }
+      if (goneFiles) console.log(`[dread] 清理游客配图 ${goneFiles} 张`);
       // 用量按天累计，留 30 天便于排查，再老的就清掉
       const usageCutoff = new Date(Date.now() - USAGE_KEEP_DAYS * 24 * 3600 * 1000).toISOString().slice(0, 10);
       const purgedUsage = purgeUsageBefore(usageCutoff);

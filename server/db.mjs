@@ -567,9 +567,39 @@ export function updateCaseForUser(caseKey, userId, record) {
   );
 }
 
+/**
+ * 删除一份副本。
+ *
+ * 两件事必须在删行之前做完，否则数据就烂了：
+ *   1. 把它的子副本接到它的父节点上 —— 否则删掉系列中间那部，
+ *      后面的续作会变成孤儿，整条系列直接散架（实测：删中间那部之后
+ *      系列从 3 部变成 0 个系列）。
+ *   2. 收集它的配图文件路径 —— 删行之后 images 级联没了，就不知道该删哪些文件，
+ *      磁盘上会一直堆着没人引用的图。
+ *
+ * 返回 { removed, files }；调用方负责把 files 从磁盘上删掉。
+ */
 export function deleteCaseForUser(caseKey, userId) {
-  const r = getDb().prepare('DELETE FROM cases WHERE case_key = ? AND user_id = ?').run(caseKey, userId);
-  return r.changes > 0;
+  const db = getDb();
+  const row = db
+    .prepare('SELECT parent_key FROM cases WHERE case_key = ? AND user_id = ?')
+    .get(caseKey, userId);
+  if (!row) return { removed: false, files: [] };
+
+  const files = db
+    .prepare("SELECT file FROM images WHERE case_key = ? AND file IS NOT NULL AND file <> ''")
+    .all(caseKey)
+    .map((item) => item.file);
+
+  // 子副本上移一层，系列不断链
+  db.prepare('UPDATE cases SET parent_key = ? WHERE parent_key = ? AND user_id = ?').run(
+    row.parent_key || null,
+    caseKey,
+    userId
+  );
+
+  const r = db.prepare('DELETE FROM cases WHERE case_key = ? AND user_id = ?').run(caseKey, userId);
+  return { removed: r.changes > 0, files };
 }
 
 /* ─────────────────────────────────────────── 图像 ───────────────────── */
@@ -1137,13 +1167,23 @@ export function purgeGuestAccounts(beforeIso) {
   const rows = d
     .prepare("SELECT id, username FROM users WHERE username LIKE 'guest\\_%' ESCAPE '\\' AND created_at < ?")
     .all(beforeIso);
+  const files = [];
   for (const row of rows) {
+    // 先收图，再删人：删完 users 就级联不到 images 了
+    const owned = d
+      .prepare(
+        `SELECT i.file FROM images i JOIN cases c ON c.case_key = i.case_key
+          WHERE c.user_id = ? AND i.file IS NOT NULL AND i.file <> ''`
+      )
+      .all(row.id);
+    for (const item of owned) files.push(item.file);
     d.prepare('DELETE FROM users WHERE id = ?').run(row.id);
     // 用量表没有外键，得手动清，否则会留下永远对不上账号的行
     d.prepare('DELETE FROM usage_daily WHERE actor = ?').run(row.id);
   }
-  return rows;
+  return { rows, files };
 }
+
 
 
 

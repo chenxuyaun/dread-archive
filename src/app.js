@@ -3827,7 +3827,7 @@ function bindCasebook() {
       const caseKey = button.dataset.deleteCase;
       const card = button.closest(".library-card");
       const title = card?.querySelector("h2")?.textContent || "这份副本";
-      if (!window.confirm(`确定删除「${title}」？附带的配图也会一起删除，无法恢复。`)) return;
+      if (!window.confirm(`确定删除「${title}」？附带的配图也会一起删除，无法恢复。如果它在系列中间，后面的续作会自动接到上一层。`)) return;
 
       button.disabled = true;
       button.textContent = "删除中…";
@@ -4043,6 +4043,8 @@ maybeRenderShareView()
   // 把参数从地址栏去掉，避免刷新时重复提示
   window.history.replaceState({}, "", window.location.pathname);
 })();
+
+
 
 
 
