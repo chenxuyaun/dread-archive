@@ -21,6 +21,8 @@ let db = null;
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
+-- 多个连接同时写时等一会儿，而不是立刻抛 SQLITE_BUSY
+PRAGMA busy_timeout = 5000;
 
 CREATE TABLE IF NOT EXISTS users (
   id            TEXT PRIMARY KEY,
@@ -1333,6 +1335,7 @@ export function purgeGuestAccounts(beforeIso) {
   }
   return { rows, files };
 }
+
 
 
 
