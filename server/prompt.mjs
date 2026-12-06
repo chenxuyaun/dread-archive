@@ -78,7 +78,7 @@ entities 一个都不能缺——缺了这份档案就不完整，也无法生�
  * 这里只做「把参数翻译成人话」，不做任何模型调用，方便单测。
  */
 export function buildUserPrompt(input = {}) {
-  const { dimension, difficulty, fear, task, place, size, style, type, prompt, title, mechanism, cost } = input;
+  const { dimension, difficulty, fear, task, place, size, style, type, prompt, title, mechanism, cost, series } = input;
 
   const lines = [];
 
@@ -125,6 +125,24 @@ export function buildUserPrompt(input = {}) {
     );
   }
 
+
+  /**
+   * 续作：让人一眼看出"这是同一个世界的另一份档案"。
+   *
+   * 只给地名、实体名和一个悬念，不给完整设定——给多了模型会复述，
+   * 而不是写出新的一份。要求它明确"怎么接上"，否则容易变成同名换皮。
+   */
+  if (series && (series.place || series.entities?.length || series.hook)) {
+    lines.push('');
+    lines.push('【续作：接上前一份档案】');
+    if (series.title) lines.push(`- 前作标题：${series.title}`);
+    if (series.place) lines.push(`- 前作地点：${series.place}`);
+    if (series.entities?.length) lines.push(`- 前作出现过的实体：${series.entities.join('、')}`);
+    if (series.hook) lines.push(`- 前作留下的悬念：${series.hook}`);
+    lines.push('- 要求：这是同一世界观下的新一份档案，地点或实体要与前作有明确关联');
+    lines.push('- 但必须是**新的**异常机制与新结局，不要复述前作的规则');
+    lines.push('- 如果用了前作的实体，给它一个新的行为侧面，而不是原样搬过来');
+  }
   if (prompt) {
     lines.push('');
     lines.push('【用户补充线索】');
@@ -153,3 +171,4 @@ export function buildUserPrompt(input = {}) {
   lines.push('现在输出那份 JSON。');
   return lines.join('\n');
 }
+

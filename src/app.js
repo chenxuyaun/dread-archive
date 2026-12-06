@@ -297,6 +297,8 @@ let inflight = null;
 
 let account = { user: null, linuxdo: false, images: false };
 let cloudCases = [];
+/** 续作上下文：非空表示这次生成要接上前一份档案 */
+let pendingSeries = null;
 
 /** 配图是否正在推进（串行，同一时间只跑一轮） */
 let illustrateBusy = false;
@@ -856,6 +858,52 @@ function bindNetworkStatus() {
   }, 15000);
 }
 
+
+/**
+ * 续写系列：把当前副本的少量特征记下来，写入生成表单。
+ *
+ * 不是"再生成一份一模一样的"——而是把地名、实体、悬念带过去，让模型
+ * 在同一个世界里写新的一份。所以这里只取特征，不复制整份记录。
+ */
+function startSeries() {
+  const record = currentRecord;
+  if (!record) return;
+  const entities = (record.entities || []).map((e) => e.name).filter(Boolean).slice(0, 3);
+
+  pendingSeries = {
+    title: record.title || "",
+    place: record.place || "",
+    entities,
+    // 悬念取「隐藏真相」的开头：它通常是"为什么会这样"，续作接这个最自然
+    hook: String(record.truth || "").slice(0, 60),
+  };
+
+  renderView("workbench");
+  const banner = document.querySelector("#series-banner");
+  if (banner) {
+    banner.hidden = false;
+    banner.innerHTML =
+      `<span class="series-label">接续</span>` +
+      `<strong>${esc(record.title)}</strong>` +
+      `<span class="series-meta">${esc(record.place || "")}${entities.length ? ` · ${entities.map((n) => esc(n)).join(" / ")}` : ""}</span>` +
+      `<button class="series-clear" type="button" data-action="series-clear">取消</button>`;
+    // 横幅内容是刚注入的，直接绑在容器上，别指望 renderView 之后再挂
+    banner.onclick = (event) => {
+      if (event.target.closest('[data-action="series-clear"]')) clearSeries();
+    };
+  }
+  showToast("已接上前一份档案，生成时会延续它的世界观。");
+}
+
+/** 清掉续作上下文，回到普通生成 */
+function clearSeries() {
+  pendingSeries = null;
+  const banner = document.querySelector("#series-banner");
+  if (banner) {
+    banner.hidden = true;
+    banner.innerHTML = "";
+  }
+}
 /* ─────────────────────────────────────────── 移动端输入态 ───────────── */
 
 /**
@@ -1980,6 +2028,8 @@ function collectGenerationInput() {
     title: value("#title-input"),
     mechanism: value("#mechanism-input"),
     cost: value("#cost-input"),
+    // 续作上下文：服务端只取少量特征写进提示词
+    ...(pendingSeries ? { series: pendingSeries } : {}),
   };
 }
 
@@ -2728,7 +2778,7 @@ function previewMarkup(record = currentRecord, options = {}) {
       <div class="preview-actions">${
         share
           ? `<button class="button-primary" type="button" data-action="play">${icon("pulse")}试玩这份副本</button><a class="plain-button" href="/">${icon("seed")}我也要做一个</a><span class="shared-note">只读分享 · 由 ${esc(options.ownerName || "匿名")} 创建${options.popularity?.plays ? ` · 已被玩 ${options.popularity.plays} 次` : ""}</span>`
-          : `<button class="plain-button" type="button" data-action="play">${icon("pulse")}试玩</button><button class="plain-button" type="button" data-action="toggle-details">${icon("file")}查看详情</button><button class="plain-button" type="button" data-action="edit">${icon("book")}编辑</button><button class="button-secondary" type="button" data-action="save" aria-pressed="${saved}">${icon("bookmark")}${saved ? "已收藏" : "收藏副本"}</button><button class="plain-button" type="button" data-action="share">${icon("link")}分享链接</button><button class="plain-button" type="button" data-action="copy">${icon("file")}复制档案</button><button class="plain-button" type="button" data-action="download">${icon("file")}导出文件</button>`
+          : `<button class="plain-button" type="button" data-action="play">${icon("pulse")}试玩</button><button class="plain-button" type="button" data-action="toggle-details">${icon("file")}查看详情</button><button class="plain-button" type="button" data-action="edit">${icon("book")}编辑</button><button class="button-secondary" type="button" data-action="save" aria-pressed="${saved}">${icon("bookmark")}${saved ? "已收藏" : "收藏副本"}</button><button class="plain-button" type="button" data-action="share">${icon("link")}分享链接</button><button class="plain-button" type="button" data-action="copy">${icon("file")}复制档案</button><button class="plain-button" type="button" data-action="download">${icon("file")}导出文件</button><button class="plain-button" type="button" data-action="series">${icon("seed")}续写系列</button>`
       }</div>
       <details class="archive-detail"><summary>规则档案 · 结局与副本遗产</summary><section class="rule-block" aria-labelledby="rules-title"><div class="subhead-row"><h3 id="rules-title">入场须知</h3><small>RULES / 0${record.rules.length}</small></div><ol class="rule-list" id="rule-list">${record.rules.map((rule, index) => `<li><span class="rule-index">0${index + 1}</span><span class="rule-text">${esc(rule)}</span><span class="rule-marker">●</span></li>`).join("")}</ol></section><div id="case-endings">${endingsMarkup(record.endings)}</div><div class="preview-bottom"><div class="file-block"><h3>副本遗产</h3><p id="case-reward">${esc(record.reward)}</p></div><div class="file-block"><h3>副本代价</h3><p id="case-cost">${esc(record.cost)}</p></div></div></details>
     </div>
@@ -2751,6 +2801,7 @@ function workbenchView() {
   return `<div class="workspace-grid">
     <div class="builder-column">
       <form class="builder-panel" id="generator-form">
+      <div class="series-banner" id="series-banner" hidden></div>
       <div class="panel-heading"><div><h2>生成新副本</h2><p>默认从新手·微恐开始，想更刺激时再调整。</p></div><span class="step-number">CREATE / 01</span></div>
       <div class="prompt-row"><input class="control" id="description-input" maxlength="220" placeholder="请输入关键词（如：废弃医院、无尽列车、献祭仪式）" /><button class="random-button" type="button" data-action="random">${icon("dice")}随机</button></div>
       <div class="dimension-setting"><div class="dimension-setting-copy"><label class="field-label" for="dimension-select">副本维度</label><small class="dimension-note" id="dimension-description">${esc(dimensionDescriptions[currentRecord.dimension || currentSettings.dimension || "现实层"])}</small></div><div class="select-wrap"><select class="select-control" id="dimension-select" data-group="dimension">${dimensionOptions.map((dimension) => `<option ${dimension === (currentRecord.dimension || currentSettings.dimension || "现实层") ? "selected" : ""}>${esc(dimension)}</option>`).join("")}</select></div></div>
@@ -3177,6 +3228,7 @@ function bindWorkbench() {
   root.querySelectorAll('[data-action="save"]').forEach((button) => button.addEventListener("click", saveCurrentRecord));
   root.querySelectorAll('[data-action="copy"]').forEach((button) => button.addEventListener("click", copyCurrentRecord));
   root.querySelectorAll('[data-action="download"]').forEach((button) => button.addEventListener("click", () => downloadCurrentRecord("md")));
+  root.querySelectorAll('[data-action="series"]').forEach((button) => button.addEventListener("click", startSeries));
   // 配图：手动补画/重画。自动那一轮在生成成功后触发。
   root.querySelectorAll('[data-action="illustrate"]').forEach((button) =>
     button.addEventListener("click", () => {
@@ -3624,6 +3676,11 @@ maybeRenderShareView()
   // 把参数从地址栏去掉，避免刷新时重复提示
   window.history.replaceState({}, "", window.location.pathname);
 })();
+
+
+
+
+
 
 
 

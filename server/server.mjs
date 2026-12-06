@@ -375,6 +375,23 @@ function pickInput(body) {
     size: SIZES.includes(body.size) ? body.size : SIZES[1],
     style: STYLES.includes(body.style) ? body.style : STYLES[0],
     prompt: clip(body.prompt, 220),
+    /**
+     * 续作上下文：只带上一份副本的少量特征。
+     *
+     * 传整份记录过去既浪费 token 又会让模型照抄；只要「在哪、有什么东西、
+     * 上次留下了什么悬念」，它就能把世界观接上，同时保持自己的写法。
+     */
+    series:
+      body.series && typeof body.series === 'object'
+        ? {
+            title: clip(body.series.title, 40),
+            place: clip(body.series.place, 30),
+            entities: Array.isArray(body.series.entities)
+              ? body.series.entities.map((n) => clip(n, 12)).filter(Boolean).slice(0, 4)
+              : [],
+            hook: clip(body.series.hook, 80),
+          }
+        : null,
     title: clip(body.title, 40),
     mechanism: clip(body.mechanism, 180),
     cost: clip(body.cost, 80),

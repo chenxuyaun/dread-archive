@@ -462,8 +462,28 @@ console.log('== 内容自检（扣题）==');
   check('空记录不崩', Array.isArray(contentWarnings({})) && contentWarnings({}).length === 0, '崩了');
   check('null 不崩', Array.isArray(contentWarnings(null)), '崩了');
 }
+console.log('== 续作上下文 ==');
+{
+  const input = { ...mildInput };
+  const plain = buildUserPrompt(input);
+  check('普通生成没有续作段', !/续作：接上前一份档案/.test(plain));
+
+  const withSeries = buildUserPrompt({
+    ...input,
+    series: { title: '钟楼残响', place: '钟楼废墟', entities: ['值夜人'], hook: '真实的日期从未被人看到' },
+  });
+  check('续作写进提示词', /续作：接上前一份档案/.test(withSeries));
+  check('续作带上地名', withSeries.includes('钟楼废墟'));
+  check('续作带上实体名', withSeries.includes('值夜人'));
+  check('续作带上悬念', withSeries.includes('真实的日期从未被人看到'));
+  check('要求写新机制而不是复述', /不要复述前作/.test(withSeries));
+
+  // 空 series 不该产生多余段落
+  check('空续作不产生段落', !/续作/.test(buildUserPrompt({ ...input, series: { title: '', place: '', entities: [], hook: '' } })));
+}
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 process.exit(fail === 0 ? 0 : 1);
+
 
 
 

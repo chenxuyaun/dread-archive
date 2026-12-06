@@ -2095,3 +2095,23 @@ body[data-share-mode="true"] .preview-panel {
 }
 .content-warnings p { margin: 0 0 3px; color: #b8a88c; font: 11.5px/1.65 var(--serif); }
 .content-warnings p:last-child { margin-bottom: 0; }
+
+/* 续作横幅：告诉用户"这次生成会接上前一份" */
+.series-banner {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin: 0 0 12px;
+  padding: 9px 12px;
+  border-left: 2px solid rgba(122,150,120,.8);
+  background: rgba(30,42,30,.42);
+  font: 11.5px/1.6 var(--serif);
+}
+.series-banner[hidden] { display: none; }
+.series-banner .series-label { color: #8fae8b; font: 9.5px var(--mono); letter-spacing: .14em; }
+.series-banner strong { color: #d8d2c4; font-weight: 500; }
+.series-banner .series-meta { color: #8f8a80; font: 10.5px var(--mono); }
+.series-banner .series-clear {
+  margin-left: auto; padding: 2px 8px;
+  border: 1px solid rgba(140,120,110,.5); background: transparent;
+  color: #9c918a; font: 10px var(--mono); cursor: pointer;
+}
+.series-banner .series-clear:hover { border-color: #b8797a; color: #d3a8a5; }

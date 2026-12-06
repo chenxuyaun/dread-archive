@@ -981,6 +981,31 @@ console.log('== 对比度（WCAG AA）==');
   await evaluate(`document.querySelector('[data-nav="workbench"]').click()`);
   await sleep(500);
 }
+console.log('== 续写系列 ==');
+{
+  const seriesBtn = await evaluate(`Boolean(document.querySelector('[data-action="series"]'))`);
+  check('预览有续写按钮', seriesBtn === true);
+
+  const afterClick = await evaluate(`(() => {
+    document.querySelector('[data-action="series"]').click();
+    const banner = document.querySelector('#series-banner');
+    return {
+      view: document.body.dataset.currentView,
+      visible: banner ? !banner.hidden : false,
+      text: banner?.textContent || '',
+    };
+  })()`);
+  check('点续写回到工作台', afterClick.view === 'workbench', afterClick.view);
+  check('显示接续横幅', afterClick.visible === true, JSON.stringify(afterClick));
+  check('横幅写明前作', afterClick.text.length > 2, afterClick.text.slice(0, 40));
+
+  const cancelled = await evaluate(`(() => {
+    document.querySelector('[data-action="series-clear"]')?.click();
+    const banner = document.querySelector('#series-banner');
+    return { hidden: banner ? banner.hidden : null, text: banner?.textContent || '' };
+  })()`);
+  check('能取消接续', cancelled.hidden === true && cancelled.text === '', JSON.stringify(cancelled));
+}
 console.log('== 导出文件 ==');
 {
   // 截获 createObjectURL / a.click，验证确实生成了一个带文件名的下载
@@ -1055,6 +1080,7 @@ try {
   /* 占用中就算了，临时目录系统会清 */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 
 
