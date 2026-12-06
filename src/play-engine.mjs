@@ -137,6 +137,17 @@ export function createRun(record, options = {}) {
   return run;
 }
 
+/**
+ * 这一回合对应哪一条关键选择。
+ *
+ * 开局一次，之后每 3 回合一次；条数不够就绕回去复用。
+ * 抽出来是因为「展示」和「结算」都要用同一个下标，各写一遍迟早对不上。
+ */
+export function choiceIndexFor(turn, count) {
+  if (!count) return -1;
+  return (turn === 0 ? 0 : turn === 3 ? 1 : 2) % count;
+}
+
 /** 当前回合要面对什么：优先主线选择，其次实体遭遇，都没有就走通用场面 */
 export function currentEncounter(run) {
   if (run.status !== 'playing') return null;
@@ -147,7 +158,7 @@ export function currentEncounter(run) {
   // 开局就是一次主线抉择，之后每 3 回合再来一次（keyChoices 通常 2-3 条）
   const choiceTurn = turn === 0 || turn === 3 || turn === 6;
   if (choiceTurn && choices.length) {
-    const item = choices[(turn === 0 ? 0 : turn === 3 ? 1 : 2) % choices.length];
+    const item = choices[choiceIndexFor(turn, choices.length)];
     return {
       kind: 'choice',
       title: '抉择',
@@ -261,6 +272,25 @@ export function applyChoice(run, actionId) {
     if (run.clue >= RESOURCE_DEFAULTS.clueForRuleCheck) {
       next.sanity = clamp(next.sanity + 1, 0, next.sanityMax);
       next.log.push({ kind: 'good', text: `你选了稳妥的那条路，线索对得上。（理智 ${next.sanity}，倾向 ${next.stance > 0 ? '谨慎' : '中立'}）` });
+      // 抉择回合上稳妥地按「已知后果」行事：预想得到验证，读懂了更多
+      // —— keyChoices[].consequence 以前只当提示念一遍，这是它第一次影响结果
+      // 只有抉择回合才算：careful 正常只在那几回合出现，但 applyChoice 不挑回合，
+      // 不加这道判断的话任何一次稳妥都能白拿线索
+      const items = Array.isArray(run.record?.keyChoices) ? run.record.keyChoices : [];
+      const onChoiceTurn = currentEncounter(run)?.kind === 'choice';
+      const at = onChoiceTurn ? choiceIndexFor(run.turn, items.length) : -1;
+      const picked = at >= 0 ? items[at] : null;
+      if (picked?.consequence) {
+        next.clue = clamp(next.clue + 1, 0, next.clueMax);
+        next.resolvedChoices = [
+          ...(next.resolvedChoices || []),
+          { choice: picked.choice, consequence: picked.consequence, at: run.turn },
+        ];
+        next.log.push({
+          kind: 'good',
+          text: `你按「${picked.consequence}」的判断走，路子和预想对上了。（线索 ${next.clue}）`,
+        });
+      }
     } else {
       next.sanity = clamp(next.sanity - 1, 0, next.sanityMax);
       next.log.push({ kind: 'bad', text: `你想稳妥，可手里没有能确认的线索。（理智 ${next.sanity}）` });
@@ -271,6 +301,21 @@ export function applyChoice(run, actionId) {
     next.sanity = clamp(next.sanity - 1, 0, next.sanityMax);
     next.cost = clamp((next.cost || 0) + 1, 0, 99);
     next.log.push({ kind: 'bad', text: `你押了一把，换回一点线索。（理智 ${next.sanity}，线索 ${next.clue}）` });
+    // 同一个抉择回合，冒进走的是另一条：不验证预想，也就不拿那一点线索
+    const boldItems = Array.isArray(run.record?.keyChoices) ? run.record.keyChoices : [];
+    const boldOnChoiceTurn = currentEncounter(run)?.kind === 'choice';
+    const boldAt = boldOnChoiceTurn ? choiceIndexFor(run.turn, boldItems.length) : -1;
+    const boldPick = boldAt >= 0 ? boldItems[boldAt] : null;
+    if (boldPick?.consequence) {
+      next.resolvedChoices = [
+        ...(next.resolvedChoices || []),
+        { choice: boldPick.choice, consequence: boldPick.consequence, at: run.turn, bold: true },
+      ];
+      next.log.push({
+        kind: 'bad',
+        text: `你没按「${boldPick.consequence}」的预想走，选了自己那条。`,
+      });
+    }
   } else if (actionId === 'investigate') {
     // 用进入这次行动之前的状态判断：next 里已经加过这条行动自己的线索，
     // 拿 next 判断会让人差 1 点线索也能解锁
@@ -531,6 +576,7 @@ export function referenceRun(record) {
   }
   return run;
 }
+
 
 
 

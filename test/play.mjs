@@ -26,6 +26,7 @@ import {
   nextRuleFor,
   hiddenUnlocked,
   endingMatchScore,
+  choiceIndexFor,
 } from '../src/play-engine.mjs';
 import { RESOURCE_DEFAULTS, DIFFICULTY_SANITY } from '../src/play-config.mjs';
 
@@ -552,8 +553,56 @@ console.log('== 结局条件参与判定 ==');
   check('回放后条件匹配一致', replay.ending?.title === downgraded.ending?.title);
 }
 
+console.log('== 关键选择的后果参与判定 ==');
+{
+  const cRecord = {
+    ...record,
+    rules: ['第一声钟响时先看值班簿', '不要走进亮着灯的钟室'],
+    keyChoices: [
+      { choice: '先看值班簿还是先去钟室', consequence: '先看能拿到真实日期' },
+      { choice: '带走钥匙还是留在原处', consequence: '带走能多开一次门' },
+    ],
+  };
+
+  check('抉择回合下标正确', choiceIndexFor(0, 2) === 0 && choiceIndexFor(3, 2) === 1 && choiceIndexFor(6, 2) === 0);
+  check('没有关键选择时下标为 -1', choiceIndexFor(0, 0) === -1);
+
+  // 非抉择回合的稳妥：不该拿后果加成
+  let offTurn = createRun(cRecord);
+  offTurn = applyChoice(offTurn, 'observe');
+  offTurn = applyChoice(offTurn, 'observe');
+  const offClue = offTurn.clue;
+  offTurn = applyChoice(offTurn, 'careful');
+  check('非抉择回合稳妥不加线索', offTurn.clue === offClue, `${offClue} → ${offTurn.clue}`);
+  check('非抉择回合不记录选择', (offTurn.resolvedChoices || []).length === 0, JSON.stringify(offTurn.resolvedChoices));
+
+  // 抉择回合稳妥：预想被验证，线索 +1 并记录这条后果
+  let onTurn = createRun(cRecord);
+  for (let i = 0; i < 3; i += 1) onTurn = applyChoice(onTurn, 'observe');
+  const onClue = onTurn.clue;
+  onTurn = applyChoice(onTurn, 'careful');
+  check('抉择回合稳妥加线索', onTurn.clue === Math.min(onClue + 1, onTurn.clueMax), `${onClue} → ${onTurn.clue}`);
+  check('记录了这条关键选择的后果', onTurn.resolvedChoices?.length === 1, JSON.stringify(onTurn.resolvedChoices));
+  check('记录里带后果原文', onTurn.resolvedChoices?.[0]?.consequence === '带走能多开一次门', JSON.stringify(onTurn.resolvedChoices?.[0]));
+  check('日志里写了后果', onTurn.log.some((l) => l.text.includes('多开一次门')), '日志没提到后果');
+
+  // 抉择回合冒进：不验证预想，只记录"没按预想走"
+  let boldTurn = createRun(cRecord);
+  for (let i = 0; i < 3; i += 1) boldTurn = applyChoice(boldTurn, 'observe');
+  const boldClue = boldTurn.clue;
+  boldTurn = applyChoice(boldTurn, 'bold');
+  // 铤而走险本身带 +1 线索；这里要确认的是**没有**再多拿后果加成那一点
+  check('冒进只拿行动本身的线索', boldTurn.clue === Math.min(boldClue + 1, boldTurn.clueMax), `${boldClue} → ${boldTurn.clue}`);
+  check('冒进记录了没按预想走', boldTurn.resolvedChoices?.[0]?.bold === true, JSON.stringify(boldTurn.resolvedChoices));
+
+  // 回放一致
+  const replay = applySequence(cRecord, boldTurn.choicesMade);
+  check('回放后选择记录一致', JSON.stringify(replay.resolvedChoices) === JSON.stringify(boldTurn.resolvedChoices));
+}
+
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 
 
