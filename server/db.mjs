@@ -586,6 +586,34 @@ export function importUserData(userId, payload) {
   let casesImported = 0;
   let playsImported = 0;
   let skipped = 0;
+  let duplicates = 0;
+
+  /**
+   * 去重：按「档案编号 + 标题」判断这份副本是不是已经在账号里。
+   *
+   * 备份文件会被反复导入（换设备、误操作、定期恢复），每次都新建一份的话，
+   * 副本列表会越导越多，而且内容完全重复。命中已有副本时复用它的 key，
+   * 这样后面的对局和系列关系还能正确挂上去。
+   */
+  /** 对局去重：用「副本 + 结局 + 步数 + 线索 + 选择序列」当指纹，重复导入不会翻倍 */
+  const existingPlays = new Set(
+    db
+      .prepare('SELECT case_key, ending_title, turns, clue, choices FROM plays WHERE user_id = ?')
+      .all(userId)
+      .map((r) => `${r.case_key || ''}|${r.ending_title || ''}|${r.turns}|${r.clue}|${r.choices}`)
+  );
+
+  const existingBySig = new Map();
+  for (const row of db.prepare('SELECT case_key, record FROM cases WHERE user_id = ?').all(userId)) {
+    let rec = null;
+    try {
+      rec = JSON.parse(row.record);
+    } catch {
+      rec = null;
+    }
+    if (!rec?.id || !rec?.title) continue;
+    existingBySig.set(`${rec.id}|${rec.title}`, row.case_key);
+  }
 
   db.exec('BEGIN');
   try {
@@ -593,6 +621,15 @@ export function importUserData(userId, payload) {
       const record = item?.record;
       if (!record || typeof record !== 'object' || !record.title) {
         skipped += 1;
+        continue;
+      }
+      // 已经在账号里的（同档案编号 + 同标题）不再新建，只记录映射，
+      // 让后续的 parentKey 和 plays 还能指到它
+      const sig = record.id ? `${record.id}|${record.title}` : null;
+      const existingKey = sig ? existingBySig.get(sig) : null;
+      if (existingKey) {
+        keyMap.set(String(item.caseKey || existingKey), existingKey);
+        duplicates += 1;
         continue;
       }
       const newKey = uuid();
@@ -633,6 +670,12 @@ export function importUserData(userId, payload) {
         skipped += 1;
         continue;
       }
+      const fingerprint = `${mappedCase || ''}|${play.endingTitle || ''}|${Number(play.turns) || 0}|${Number(play.clue) || 0}|${JSON.stringify(Array.isArray(play.choices) ? play.choices : [])}`;
+      if (existingPlays.has(fingerprint)) {
+        duplicates += 1;
+        continue;
+      }
+      existingPlays.add(fingerprint);
       insertPlay({
         userId,
         caseKey: mappedCase || null,
@@ -656,7 +699,7 @@ export function importUserData(userId, payload) {
     throw err;
   }
 
-  return { ok: true, casesImported, playsImported, skipped };
+  return { ok: true, casesImported, playsImported, skipped, duplicates };
 }
 
 /**
@@ -1290,6 +1333,8 @@ export function purgeGuestAccounts(beforeIso) {
   }
   return { rows, files };
 }
+
+
 
 
 

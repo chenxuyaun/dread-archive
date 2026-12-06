@@ -3791,7 +3791,10 @@ function bindAccountDangerZone() {
           showToast(res.data?.message || "导入失败。");
           return;
         }
-        showToast(`已导入 ${res.data.casesImported} 份副本、${res.data.playsImported} 局记录。`);
+        const dup = res.data.duplicates || 0;
+        showToast(
+          `已导入 ${res.data.casesImported} 份副本、${res.data.playsImported} 局记录。${dup ? `跳过 ${dup} 项已存在的。` : ""}`
+        );
         await syncCloudCases();
         loadAccountOverview();
       } catch {
@@ -4080,6 +4083,7 @@ maybeRenderShareView()
   // 把参数从地址栏去掉，避免刷新时重复提示
   window.history.replaceState({}, "", window.location.pathname);
 })();
+
 
 
 

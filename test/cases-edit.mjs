@@ -348,6 +348,26 @@ console.log('== 系列链 ==');
     const junk = await dst('/api/account/import', { method: 'POST', body: { format: 'dread-archive/v1', cases: [{ record: { nope: 1 } }, { record: { title: '好的' } }] } });
     check('坏条目跳过好条目保留', junk.json?.casesImported === 1 && junk.json?.skipped === 1, JSON.stringify(junk.json));
   }
+  // 重复导入同一份备份：不该越导越多
+  {
+    const src = client();
+    const dst = client();
+    await src('/api/auth/register', { method: 'POST', body: { username: 'dup' + (Date.now() % 100000), password: 'dup-pass-123' } });
+    const a = await src('/api/cases', { method: 'POST', body: { record: { ...record, title: '去重首部', id: 'CASE-D1' } } });
+    await src('/api/cases', { method: 'POST', body: { record: { ...record, title: '去重次部', id: 'CASE-D2' }, parentKey: a.json.caseKey } });
+    const dump = await src('/api/account/export');
+
+    await dst('/api/auth/register', { method: 'POST', body: { username: 'dup2' + (Date.now() % 100000), password: 'dup-pass-123' } });
+    const first = await dst('/api/account/import', { method: 'POST', body: dump.json });
+    check('首次导入全新建', first.json?.casesImported === 2 && first.json?.duplicates === 0, JSON.stringify(first.json));
+
+    const second = await dst('/api/account/import', { method: 'POST', body: dump.json });
+    check('重复导入全部跳过', second.json?.casesImported === 0 && second.json?.duplicates === 2, JSON.stringify(second.json));
+
+    const summary = await dst('/api/account/summary');
+    check('重复导入后副本数不翻倍', summary.json?.overview?.cases === 2, String(summary.json?.overview?.cases));
+    check('重复导入后系列数不变', summary.json?.overview?.series === 1, String(summary.json?.overview?.series));
+  }
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 
 app.kill();
@@ -358,6 +378,7 @@ try {
   /* ignore */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 
 
