@@ -6,3 +6,4 @@ data/
 .openai/
 .deploy-host
 .git-msg.txt
+.gitmsg
