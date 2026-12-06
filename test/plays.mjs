@@ -267,7 +267,7 @@ console.log('== 结局收集 ==');
 console.log('== 每日副本 ==');
 {
   const dayKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
-  const yesterday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date(Date.now() - 86400000));
+    const twoDaysAgo = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date(Date.now() - 2 * 86400000));
 
   const ok = await owner('/api/plays', { method: 'POST', body: { ...play(['careful', 'observe', 'bold'], 'normal'), challengeDay: dayKey } });
   check('今天的挑战能记录', ok.json?.ok === true, JSON.stringify(ok.json).slice(0, 120));
@@ -275,7 +275,7 @@ console.log('== 每日副本 ==');
   const otherPlay = await other('/api/plays', { method: 'POST', body: { ...play(['observe', 'force', 'force'], 'lost'), challengeDay: dayKey } });
   check('别人也能记同一天的挑战', otherPlay.json?.ok === true, JSON.stringify(otherPlay.json).slice(0, 120));
 
-  const stale = await owner('/api/plays', { method: 'POST', body: { ...play(['observe'], 'lost'), challengeDay: yesterday } });
+  const stale = await owner('/api/plays', { method: 'POST', body: { ...play(['observe'], 'lost'), challengeDay: twoDaysAgo } });
   check('隔天的挑战被拒', stale.status === 400, `${stale.status} ${JSON.stringify(stale.json).slice(0, 80)}`);
 
   const both = await owner('/api/plays', { method: 'POST', body: { ...play(['observe'], 'lost'), challengeDay: dayKey, caseKey } });
@@ -345,6 +345,7 @@ try {
   /* ignore */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 
 

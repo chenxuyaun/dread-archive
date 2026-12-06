@@ -481,8 +481,30 @@ console.log('== 续作上下文 ==');
   // 空 series 不该产生多余段落
   check('空续作不产生段落', !/续作/.test(buildUserPrompt({ ...input, series: { title: '', place: '', entities: [], hook: '' } })));
 }
+console.log('== 每日副本的跨天边界 ==');
+{
+  const { beijingDayKey, msUntilNextBeijingMidnight } = await import('../server/daykey.mjs');
+  check('UTC 15:59:59 还是当天', beijingDayKey(Date.UTC(2026, 11, 6, 15, 59, 59)) === '2026-12-06', beijingDayKey(Date.UTC(2026, 11, 6, 15, 59, 59)));
+  check('UTC 16:00:00 进入次日', beijingDayKey(Date.UTC(2026, 11, 6, 16, 0, 0)) === '2026-12-07', beijingDayKey(Date.UTC(2026, 11, 6, 16, 0, 0)));
+  check('UTC 00:00 是北京当天', beijingDayKey(Date.UTC(2026, 11, 6, 0, 0, 0)) === '2026-12-06', beijingDayKey(Date.UTC(2026, 11, 6, 0, 0, 0)));
+  check('跨年的边界', beijingDayKey(Date.UTC(2026, 11, 31, 16, 0, 0)) === '2027-01-01', beijingDayKey(Date.UTC(2026, 11, 31, 16, 0, 0)));
+  check('闰年 2 月 29 日', beijingDayKey(Date.UTC(2028, 1, 29, 4, 0, 0)) === '2028-02-29', beijingDayKey(Date.UTC(2028, 1, 29, 4, 0, 0)));
+
+  // 距下一个零点的倒计时：零点前 60 秒 → 约 60 秒；刚好零点 → 一整天
+  const before = msUntilNextBeijingMidnight(Date.UTC(2026, 11, 6, 15, 59, 0));
+  check('零点前 60 秒倒计时正确', Math.abs(before - 60000) < 1000, String(before));
+  const atMidnight = msUntilNextBeijingMidnight(Date.UTC(2026, 11, 6, 16, 0, 0));
+  check('刚好零点返回一整天', atMidnight === 86400000, String(atMidnight));
+
+  // 类型健壮性：Date 对象与非法值
+  check('接受 Date 对象', beijingDayKey(new Date(Date.UTC(2026, 11, 6, 16, 0, 0))) === '2026-12-07');
+  let threw = false;
+  try { beijingDayKey('not-a-date'); } catch { threw = true; }
+  check('非法输入抛错而不是静默返回错日期', threw === true);
+}
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 process.exit(fail === 0 ? 0 : 1);
+
 
 
 

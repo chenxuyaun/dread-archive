@@ -715,6 +715,9 @@ function dailyRecord() {
 }
 
 let dailyStatsCache = null;
+/** 上次渲染每日战况时用的日期：跨零点要自动刷新，否则停在前一天的数据上 */
+let dailyRenderedDay = null;
+let dailyDayTimer = null;
 
 function dailyBannerMarkup() {
   const record = dailyRecord();
@@ -734,17 +737,45 @@ function dailyBannerMarkup() {
 
 async function loadDailyStats() {
   try {
-    const res = await api(`/api/plays?day=${encodeURIComponent(dailyDayKey())}`);
+    // 记下这次用的日期：跨零点后要能对比出"已经换天了"
+    dailyRenderedDay = dailyDayKey();
+    const res = await api(`/api/plays?day=${encodeURIComponent(dailyRenderedDay)}`);
     dailyStatsCache = res.data?.daily || null;
   } catch {
     dailyStatsCache = null;
   }
+  scheduleDailyRollover();
   const banner = document.querySelector("#daily-banner");
   if (banner) {
     banner.outerHTML = dailyBannerMarkup();
     const btn = document.querySelector('[data-action="daily-play"]');
     if (btn) btn.addEventListener("click", startDailyPlay);
   }
+}
+
+/**
+ * 跨零点自动换天。
+ *
+ * 页面可能一直开着（挂机、放后台），过了北京零点还停在前一天的战况上。
+ * 每分钟对一次日期：变了就重拉今日数据并重绘横幅。
+ * 用轮询而不是 setTimeout 到零点，是因为休眠/唤醒会让长定时器不可靠。
+ */
+function scheduleDailyRollover() {
+  if (dailyDayTimer) return;
+  dailyDayTimer = window.setInterval(() => {
+    if (document.body.dataset.currentView !== "workbench") return;
+    if (!dailyRenderedDay) return;
+    if (dailyDayKey() === dailyRenderedDay) return;
+    dailyRenderedDay = dailyDayKey();
+    dailyStatsCache = null;
+    if (document.querySelector("#daily-banner")) {
+      const banner = document.querySelector("#daily-banner");
+      if (banner) banner.outerHTML = dailyBannerMarkup();
+      const btn = document.querySelector('[data-action="daily-play"]');
+      if (btn) btn.addEventListener("click", startDailyPlay);
+    }
+    loadDailyStats();
+  }, 60000);
 }
 
 async function startDailyPlay() {
@@ -4083,6 +4114,7 @@ maybeRenderShareView()
   // 把参数从地址栏去掉，避免刷新时重复提示
   window.history.replaceState({}, "", window.location.pathname);
 })();
+
 
 
 

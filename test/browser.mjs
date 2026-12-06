@@ -692,6 +692,16 @@ console.log('== 减少动效偏好 ==');
   await send('Emulation.setEmulatedMedia', { features: [] });
 }
 
+console.log('== 每日副本跨天 ==');
+{
+  const banner = await evaluate(`document.querySelector('#daily-banner')?.textContent || ''`);
+  check('工作台有每日副本横幅', /DAILY/.test(banner), banner.slice(0, 40));
+
+  // 横幅日期文案应该等于今天（按北京时间）
+  const shownDay = await evaluate(`document.querySelector('#daily-banner .daily-kicker')?.textContent || ''`);
+  const today = await evaluate(`new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date())`);
+  check('横幅写的是今天', shownDay.includes(today), `${shownDay} vs ${today}`);
+}
 console.log('== 断网提示 ==');
 {
   // CDP 的 Network.emulateNetworkConditions 能让 navigator.onLine 变 false
@@ -1080,6 +1090,7 @@ try {
   /* 占用中就算了，临时目录系统会清 */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 
 

@@ -39,6 +39,7 @@ import {
   PLACES,
 } from './catalog.mjs';
 import { SYSTEM_PROMPT, buildUserPrompt } from './prompt.mjs';
+import { beijingDayKey, beijingMinuteOfDay } from './daykey.mjs';
 import { extractJson, validateRecord, describeFailure, salvageRecord, contentWarnings } from './validate.mjs';
 import { openDb, uuid, listCases, insertCase, findCaseForUser, updateCaseForUser, deleteCaseForUser, upsertImage, listImages, findImage, findUserById, findUserByUsername, findUserByLinuxdoSub, createUser, touchLogin, bindLinuxdo, saveOauthState, takeOauthState, purgeGuestAccounts, takeDailyUsage, readDailyUsage, purgeUsageBefore, insertPlay, listPlays, playStats, casePopularity, unlockedEndings, listPlaysByDay, dailyStats, bestPlayForCase, bestPlayForDay, playSummary, dailySummary, findActiveShare, createShare, revokeShares, findSharePayload, incrementShareViews, seriesOf, seriesOverview, renameSeries, accountOverview, exportUserData, deleteUserAccount, importUserData } from './db.mjs';
 import {
@@ -79,10 +80,6 @@ function toInt(value, dflt, min, max) {
   const n = Number(value);
   if (!Number.isFinite(n)) return dflt;
   return Math.min(max, Math.max(min, Math.trunc(n)));
-}
-
-function beijingDayKey(now = Date.now()) {
-  return new Date(now + 8 * 3600 * 1000).toISOString().slice(0, 10);
 }
 
 function loadConfig() {
@@ -1402,7 +1399,18 @@ async function handlePlayCreate(req, res, user) {
   // 每日副本：不接受任何 caseKey（全站同一份，由前端按日期确定内容）
   const challengeDay = body?.challengeDay ? String(body.challengeDay) : null;
   if (challengeDay) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(challengeDay) || challengeDay !== beijingDayKey()) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(challengeDay)) {
+      sendJson(res, 400, { ok: false, kind: 'badinput', message: '日期格式不对' });
+      return;
+    }
+    /**
+     * 允许"昨天"的每日副本在零点后 10 分钟内结算。
+     * 23:58 开局、00:01 结束的玩家不该因为跨天白玩一局。
+     */
+    const today = beijingDayKey();
+    const yesterday = beijingDayKey(Date.now() - 24 * 3600 * 1000);
+    const graceYesterday = challengeDay === yesterday && beijingMinuteOfDay() < 10;
+    if (challengeDay !== today && !graceYesterday) {
       sendJson(res, 400, { ok: false, kind: 'badinput', message: '只能记录今天的每日副本' });
       return;
     }
@@ -2314,6 +2322,8 @@ function shutdown(signal) {
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
+
+
 
 
 
