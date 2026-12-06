@@ -175,6 +175,23 @@ const state = await evaluate(`(() => ({
 }))()`);
 console.log(`   状态：${JSON.stringify(state)}`);
 
+
+// 可选：切到账号页再截图（看创作总览）
+if (argv.includes('--account')) {
+  await evaluate(`document.querySelector('[data-nav="account"]')?.click()`);
+  await sleep(2000);
+  const stats = await evaluate(`document.querySelectorAll('.overview-item').length`);
+  console.log(`   账号总览：${stats} 项`);
+}
+
+// 可选：切到战绩册再截图
+if (argv.includes('--playbook')) {
+  await evaluate(`document.querySelector('[data-nav="playbook"]')?.click()`);
+  await sleep(1800);
+  const rows = await evaluate(`document.querySelectorAll('.playbook-row').length`);
+  console.log(`   战绩册：${rows} 行`);
+}
+
 // 可选：截图前点一个按钮（比如打开编辑抽屉）
 const clickArg = argv.indexOf("--click");
 const clickSelector = clickArg >= 0 ? argv[clickArg + 1] : "";
@@ -254,23 +271,6 @@ if (argv.includes("--resume-check")) {
   console.log(`   刷新后：${afterReload}`);
   console.log(`   是否接着玩：${String(afterReload || "").includes("第 2 回合") ? "是" : "否"}`);
 }
-
-// 可选：切到账号页再截图（看创作总览）
-if (argv.includes('--account')) {
-  await evaluate(`document.querySelector('[data-nav="account"]')?.click()`);
-  await sleep(2000);
-  const stats = await evaluate(`document.querySelectorAll('.overview-item').length`);
-  console.log(`   账号总览：${stats} 项`);
-}
-
-// 可选：切到战绩册再截图
-if (argv.includes('--playbook')) {
-  await evaluate(`document.querySelector('[data-nav="playbook"]')?.click()`);
-  await sleep(1800);
-  const rows = await evaluate(`document.querySelectorAll('.playbook-row').length`);
-  console.log(`   战绩册：${rows} 行`);
-}
-
 // 把结局图鉴滚进视野，截图才看得到
 await evaluate(`(() => {
   const el = document.querySelector('#case-collection');

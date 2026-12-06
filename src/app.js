@@ -299,6 +299,8 @@ let account = { user: null, linuxdo: false, images: false };
 let cloudCases = [];
 /** 续作上下文：非空表示这次生成要接上前一份档案 */
 let pendingSeries = null;
+/** 账号总览缓存：注销前要用它告诉用户会失去什么 */
+let accountOverviewData = null;
 
 /** 配图是否正在推进（串行，同一时间只跑一轮） */
 let illustrateBusy = false;
@@ -1754,6 +1756,7 @@ async function loadAccountOverview() {
     if (!o) throw new Error("empty");
     const item = (label, value, unit) =>
       `<div class="overview-item"><strong>${value}</strong><span>${unit}</span><small>${label}</small></div>`;
+    accountOverviewData = o;
     box.innerHTML =
       item("云端副本", o.cases || 0, "份") +
       item("系列", o.series || 0, "个") +
@@ -3180,7 +3183,9 @@ function accountView() {
             <div class="notice-box">导出的是一份 JSON，包含你的副本、对局、配图与分享记录。注销会删除全部内容，无法恢复。</div>
             <form class="settings-form" id="delete-form" hidden autocomplete="off">
               <p class="delete-warn">注销会永久删除这个账号下的所有副本、对局与配图，不能撤回。</p>
-              <div class="field-block"><label class="field-label" for="delete-confirm">输入用户名 <strong>${esc(user.username)}</strong> 确认</label><input class="control" id="delete-confirm" maxlength="40" placeholder="${esc(user.username)}" /></div>
+              <div class="delete-impact" id="delete-impact" hidden></div>
+              <button class="plain-button" type="button" data-action="export-before-delete" hidden id="export-before-delete">${icon("file")}先导出再注销</button>
+              <div class="field-block"><label class="field-label delete-confirm-label" for="delete-confirm">输入用户名 <strong>${esc(user.username)}</strong> 以确认</label><input class="control" id="delete-confirm" maxlength="40" placeholder="${esc(user.username)}" /></div>
               <div class="field-block"><label class="field-label" for="delete-password">当前密码</label><input class="control" id="delete-password" type="password" autocomplete="current-password" /></div>
               <p class="auth-error" id="delete-error" role="alert" hidden></p>
               <div class="account-actions">
@@ -3704,24 +3709,66 @@ function downloadCurrentRecord(format = "md") {
  *   3. 有本地密码的账号还要验密码
  * 三重确认听起来多，但这一个动作之后什么都没了。
  */
+
+/**
+ * 注销前把后果说清楚。
+ *
+ * "无法恢复"太抽象——用户不知道自己到底会失去几份副本。
+ * 这里用总览数字拼一句具体的话，并在有内容时把「先导出再注销」的按钮亮出来。
+ * 不做阻断：用户想删就该能删，只是让他知道自己删的是什么。
+ */
+function renderDeleteImpact() {
+  const box = document.querySelector("#delete-impact");
+  const btn = document.querySelector("#export-before-delete");
+  const o = accountOverviewData;
+  if (!box) return;
+  if (!o) {
+    box.hidden = true;
+    if (btn) btn.hidden = true;
+    return;
+  }
+  const parts = [];
+  if (o.cases) parts.push(`${o.cases} 份副本`);
+  if (o.series) parts.push(`${o.series} 个系列`);
+  if (o.plays) parts.push(`${o.plays} 局对局`);
+  if (o.endings) parts.push(`${o.endings} 个结局记录`);
+  if (o.images) parts.push(`${o.images} 张配图`);
+  if (!parts.length) {
+    box.textContent = "这个账号下还没有保存任何内容。";
+    box.hidden = false;
+    if (btn) btn.hidden = true;
+    return;
+  }
+  box.textContent = `将失去：${parts.join("、")}。`;
+  box.hidden = false;
+  if (btn) btn.hidden = false;
+}
+/**
+ * 导出全部数据。两个按钮共用：账号页的「导出全部数据」和注销表单里的「先导出再注销」。
+ * 抽成一个函数是为了保证两条路径导出的内容完全一致——不会出现"注销前导出的少了几项"。
+ */
+async function exportAllData(trigger) {
+  if (trigger) trigger.disabled = true;
+  try {
+    const res = await fetch("/api/account/export", { headers: { Accept: "application/json" }, credentials: "same-origin" });
+    if (!res.ok) throw new Error("failed");
+    const text = await res.text();
+    const name = downloadText(text, `dread-archive-${account.user?.username || "me"}.json`, "application/json;charset=utf-8");
+    showToast(`已导出 ${name}`);
+  } catch {
+    showToast("导出失败，请重试。");
+  } finally {
+    if (trigger) trigger.disabled = false;
+  }
+}
+
 function bindAccountDangerZone() {
   const exportBtn = document.querySelector('[data-action="export-all"]');
-  if (exportBtn) {
-    exportBtn.addEventListener('click', async () => {
-      exportBtn.disabled = true;
-      try {
-        const res = await fetch("/api/account/export", { headers: { Accept: "application/json" }, credentials: "same-origin" });
-        if (!res.ok) throw new Error("failed");
-        const text = await res.text();
-        const name = downloadText(text, `dread-archive-${account.user?.username || "me"}.json`, "application/json;charset=utf-8");
-        showToast(`已导出 ${name}`);
-      } catch {
-        showToast("导出失败，请重试。");
-      } finally {
-        exportBtn.disabled = false;
-      }
-    });
-  }
+  if (exportBtn) exportBtn.addEventListener("click", () => exportAllData(exportBtn));
+
+  // 注销前的"先导出"：导完不收表单，让用户自己决定还要不要删
+  const exportBefore = document.querySelector("#export-before-delete");
+  if (exportBefore) exportBefore.addEventListener("click", () => exportAllData(exportBefore));
 
   const form = document.querySelector("#delete-form");
   const askBtn = document.querySelector('[data-action="ask-delete"]');
@@ -3729,6 +3776,7 @@ function bindAccountDangerZone() {
     askBtn.addEventListener("click", () => {
       form.hidden = false;
       askBtn.disabled = true;
+      renderDeleteImpact();
       document.querySelector("#delete-confirm")?.focus();
     });
   }
@@ -3995,6 +4043,11 @@ maybeRenderShareView()
   // 把参数从地址栏去掉，避免刷新时重复提示
   window.history.replaceState({}, "", window.location.pathname);
 })();
+
+
+
+
+
 
 
 

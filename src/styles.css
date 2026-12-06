@@ -2219,3 +2219,17 @@ body[data-share-mode="true"] .preview-panel {
 }
 .button-primary.danger-solid { background: linear-gradient(180deg, #8a2f2f, #6d2424); border-color: #a8443f; }
 .button-primary.danger-solid:hover { background: linear-gradient(180deg, #9c3838, #7a2a2a); }
+
+/* 注销前的后果清单 */
+.delete-impact {
+  margin: 0 0 10px; padding: 8px 11px;
+  border: 1px solid rgba(160,110,60,.45);
+  background: rgba(48,34,14,.45);
+  color: #d8bd94; font: 11.5px/1.7 var(--serif);
+}
+.delete-impact[hidden] { display: none; }
+#export-before-delete { margin-bottom: 12px; }
+
+/* 「输入用户名 xxx 以确认」要连读，不能用 space-between 把它拆到两头 */
+.delete-confirm-label { justify-content: flex-start; gap: 5px; }
+.delete-confirm-label strong { color: #e0b9a0; font-weight: 500; }

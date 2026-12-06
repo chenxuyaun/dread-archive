@@ -654,6 +654,21 @@ console.log('== 分享链接 ==');
     check('注销表单默认收起', formToggle.before === true, JSON.stringify(formToggle));
     check('点注销才展开', formToggle.afterOpen === false, JSON.stringify(formToggle));
     check('取消能收起', formToggle.afterCancel === true, JSON.stringify(formToggle));
+
+    // 把后果说清楚：清单里要有具体数字，并给出「先导出」的出口
+    const impact = await evaluate(`(() => {
+      document.querySelector('[data-action="ask-delete"]').click();
+      const box = document.querySelector('#delete-impact');
+      const btn = document.querySelector('#export-before-delete');
+      const text = box ? box.textContent : '';
+      const visible = box ? !box.hidden : false;
+      const btnVisible = btn ? !btn.hidden : false;
+      document.querySelector('[data-action="cancel-delete"]').click();
+      return { visible, text, btnVisible };
+    })()`);
+    check('注销前列出会失去什么', impact.visible === true && impact.text.includes('将失去：'), JSON.stringify(impact));
+    check('清单里有具体数量', /\d+\s*份副本/.test(impact.text), impact.text);
+    check('提供先导出的出口', impact.btnVisible === true, JSON.stringify(impact));
   }
 /* ─────────────────────────────────────── 战绩册 ───────────────────── */
 
