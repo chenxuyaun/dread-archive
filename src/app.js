@@ -2022,7 +2022,7 @@ async function requestGenerationStream() {
       pushHistory(record);
       setGenerateStatus(
         "success",
-        donePayload.attempts > 1 ? `生成完成（第 ${donePayload.attempts} 次尝试通过），已存入历史。` : "生成完成，已存入历史。"
+        donePayload.attempts > 1 ? `生成完成（第 ${donePayload.attempts} 次尝试通过），已存入历史。` : donePayload.salvaged?.length ? `生成完成（自动修正 ${donePayload.salvaged.length} 处结构问题），已存入历史。` : "生成完成，已存入历史。"
       );
       revealPreview();
       showToast("副本生成完成。");
@@ -2148,7 +2148,7 @@ async function requestGeneration() {
     pushHistory(data.record);
     setGenerateStatus(
       "success",
-      data.attempts > 1 ? `生成完成（第 ${data.attempts} 次尝试通过），已存入历史。` : "生成完成，已存入历史。"
+      data.attempts > 1 ? `生成完成（第 ${data.attempts} 次尝试通过），已存入历史。` : data.salvaged?.length ? `生成完成（自动修正 ${data.salvaged.length} 处结构问题），已存入历史。` : "生成完成，已存入历史。"
     );
     revealPreview();
     showToast("副本生成完成。");
@@ -3300,6 +3300,7 @@ maybeRenderShareView()
   // 把参数从地址栏去掉，避免刷新时重复提示
   window.history.replaceState({}, "", window.location.pathname);
 })();
+
 
 
 

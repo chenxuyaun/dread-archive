@@ -163,6 +163,65 @@ export function makeCaseId(input) {
 }
 
 /**
+ * 兜底修正：把"内容大体合格、只是数量越界或有重复"的结果救回来。
+ *
+ * 只做**不发明内容**的修正：
+ *   - 超过上限的截断（规则/实体/抉择/结局）
+ *   - 重复/镜像规则去掉后出现的那一条
+ * 缺内容（规则少、实体少、字数不够）一律不修 —— 那不是修正，是造假。
+ *
+ * @returns {{raw:object, notes:string[]} | null} 没救活时返回 null
+ */
+export function salvageRecord(raw, input) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+
+  const shape = input?.difficulty?.structure || {};
+  const rulesMin = shape.rulesMin ?? 3;
+  const rulesMax = shape.rulesMax ?? 8;
+  const entitiesMax = Math.min(shape.entitiesMax ?? 6, 6);
+  const choicesMax = shape.choicesMax ?? 6;
+  const endingsMax = input?.difficulty?.endingCount?.[1] ?? 4;
+
+  const next = { ...raw };
+  const notes = [];
+
+  if (Array.isArray(raw.rules)) {
+    let rules = raw.rules.slice();
+    if (rules.length > rulesMax) {
+      rules = rules.slice(0, rulesMax);
+      notes.push(`规则超量，截到 ${rulesMax} 条`);
+    }
+    // 检测前先剥掉「一、」「1.」这类前缀：否则前缀差异会把相似度压到阈值以下，
+    // 明明镜像的两条规则反而漏判（selftest 里就是这么抓到的）
+    const mirrored = findMirroredRules(rules.map((rule) => stripLeadingIndex(String(rule))));
+    if (mirrored.length) {
+      // 保留先出现的那条，丢掉后面的重复项
+      const drop = new Set(mirrored.map((pair) => pair.b));
+      if (rules.length - drop.size >= rulesMin) {
+        rules = rules.filter((_, index) => !drop.has(index));
+        notes.push(`去掉 ${drop.size} 条重复规则`);
+      }
+    }
+    next.rules = rules;
+  }
+
+  if (Array.isArray(raw.entities) && raw.entities.length > entitiesMax) {
+    next.entities = raw.entities.slice(0, entitiesMax);
+    notes.push(`实体超量，截到 ${entitiesMax} 个`);
+  }
+  if (Array.isArray(raw.keyChoices) && raw.keyChoices.length > choicesMax) {
+    next.keyChoices = raw.keyChoices.slice(0, choicesMax);
+    notes.push(`关键选择超量，截到 ${choicesMax} 条`);
+  }
+  if (Array.isArray(raw.endings) && raw.endings.length > endingsMax) {
+    next.endings = raw.endings.slice(0, endingsMax);
+    notes.push(`结局超量，截到 ${endingsMax} 个`);
+  }
+
+  return notes.length ? { raw: next, notes } : null;
+}
+
+/**
  * 校验并归一化。
  * @returns {{ok:true, record:object}} 或 {{ok:false, field:string, reason:string, detail?:any}}
  */

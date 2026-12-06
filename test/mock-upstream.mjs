@@ -23,9 +23,15 @@ const DELAY_MS = Number(process.argv[3] || process.env.MOCK_DELAY_MS || 0);
 const BAD_FIRST = Number(process.env.MOCK_BAD_FIRST || 0);
 let requestCount = 0;
 
-/** 按 BAD_FIRST 决定这次返回合格还是不合格的结构 */
+/** 规则超量模式：返回 5 条规则（新手上限 4），应该被自动修正救回来 */
+const TOO_MANY = process.env.MOCK_TOO_MANY === '1';
+
+/** 按 BAD_FIRST / TOO_MANY 决定这次返回什么结构 */
 function pickRecord() {
   requestCount += 1;
+  if (TOO_MANY) {
+    return { ...MOCK_RECORD, rules: [...MOCK_RECORD.rules, '第五条：不要在门厅回头数自己的脚步。'] };
+  }
   if (BAD_FIRST > 0 && requestCount <= BAD_FIRST) {
     return { ...MOCK_RECORD, rules: MOCK_RECORD.rules.slice(0, 1) };
   }
@@ -142,4 +148,5 @@ if (invokedDirectly) {
   });
   server.listen(PORT, '127.0.0.1', () => console.log(`[mock] 假上游监听 127.0.0.1:${PORT}`));
 }
+
 

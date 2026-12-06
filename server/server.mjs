@@ -39,7 +39,7 @@ import {
   PLACES,
 } from './catalog.mjs';
 import { SYSTEM_PROMPT, buildUserPrompt } from './prompt.mjs';
-import { extractJson, validateRecord, describeFailure } from './validate.mjs';
+import { extractJson, validateRecord, describeFailure, salvageRecord } from './validate.mjs';
 import { openDb, uuid, listCases, insertCase, findCaseForUser, updateCaseForUser, deleteCaseForUser, upsertImage, listImages, findImage, findUserById, findUserByUsername, findUserByLinuxdoSub, createUser, touchLogin, bindLinuxdo, saveOauthState, takeOauthState, purgeGuestAccounts, takeDailyUsage, readDailyUsage, purgeUsageBefore, insertPlay, listPlays, playStats, casePopularity, unlockedEndings, listPlaysByDay, dailyStats, bestPlayForCase, bestPlayForDay, playSummary, dailySummary, findActiveShare, createShare, revokeShares, findSharePayload, incrementShareViews } from './db.mjs';
 import {
   register as registerUser,
@@ -797,7 +797,26 @@ async function handleGenerateStream(req, res) {
       }
 
       send('stage', { name: 'validate', label: '逐字段校验' });
-      const checked = validateRecord(json, input);
+      let checked = validateRecord(json, input);
+      let salvageNotes = null;
+
+      /**
+       * 校验不过时先试一次"保守修正"：只截掉超量的、去掉重复的规则，
+       * 绝不替模型编内容。救得回来就不必让用户白等两分钟。
+       */
+      if (!checked.ok) {
+        const salvaged = salvageRecord(json, input);
+        if (salvaged) {
+          const again = validateRecord(salvaged.raw, input);
+          if (again.ok) {
+            log(`校验未通过（${describeFailure(checked)}），已自动修正：${salvaged.notes.join('；')}`, 'warn');
+            send('stage', { name: 'salvage', label: '自动修正', detail: salvaged.notes.join('；') });
+            checked = again;
+            salvageNotes = salvaged.notes;
+          }
+        }
+      }
+
       if (!checked.ok) {
         log(`校验未通过：${describeFailure(checked)}（字段 ${checked.field}）`, 'error');
         lastFailure = {
@@ -813,7 +832,7 @@ async function handleGenerateStream(req, res) {
       log(`校验通过 · 规则 ${checked.record.rules.length} 条 · 实体 ${checked.record.entities.length} 个 · 结局 ${checked.record.endings.length} 个`, 'ok');
       send('stage', { name: 'done', label: '完成', detail: `${((Date.now() - started) / 1000).toFixed(1)}s` });
       log(`总耗时 ${((Date.now() - started) / 1000).toFixed(1)}s · 第 ${attempt} 次尝试通过`, 'ok');
-      send('done', { record: checked.record, attempts: attempt, elapsedMs: Date.now() - started });
+      send('done', { record: checked.record, attempts: attempt, elapsedMs: Date.now() - started, salvaged: salvageNotes });
       return;
     }
 
@@ -1914,6 +1933,7 @@ function shutdown(signal) {
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
+
 
 
 

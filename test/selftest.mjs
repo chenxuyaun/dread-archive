@@ -17,7 +17,7 @@ import {
   imageForPlace,
 } from '../server/catalog.mjs';
 import { buildUserPrompt, SYSTEM_PROMPT } from '../server/prompt.mjs';
-import { extractJson, stripLeadingIndex, findMirroredRules, validateRecord, makeCaseId } from '../server/validate.mjs';
+import { extractJson, stripLeadingIndex, findMirroredRules, validateRecord, makeCaseId, salvageRecord } from '../server/validate.mjs';
 
 let pass = 0;
 let fail = 0;
@@ -360,5 +360,58 @@ console.log('== 系统提示词自检 ==');
   check('提示词结构覆盖校验器要求的全部字段', missing.length === 0, `缺少 ${missing.join(', ')}`);
 }
 
+console.log('== 兜底修正只截断、不编造 ==');
+{
+  const base = {
+    title: '钟楼的回声副本',
+    intro: 'x'.repeat(80),
+    place: '钟楼废墟',
+    task: '在第一声钟响前把交接单填完',
+    mechanism: 'm'.repeat(50),
+    truth: 'y'.repeat(40),
+    reward: '一盏旧灯',
+    cost: '忘掉这十三分钟',
+    entities: [{ name: '值夜人', form: '穿旧制服' }],
+    keyChoices: [
+      { choice: '先看值班簿还是先去钟室', consequence: '先看能拿到真实日期' },
+      { choice: '带走钥匙还是留在原处', consequence: '带走能多开一次门' },
+    ],
+    endings: [
+      { title: '准点离场', condition: '第二次钟响前下楼', text: '你推开门，路灯刚好亮起。' },
+      { title: '多出来的一轮', condition: '在钟室停留过久', text: '钟声第三次响起。' },
+    ],
+  };
+
+  // 轻恐上限 4 条规则：5 条应被截断
+  const tooMany = { ...base, rules: ['一、听见钟声先看表', '二、不要跟着影子走', '三、钟室的门只开一次', '四、数清台阶再上楼', '五、天亮前不要出声'] };
+  check('超量规则本身校验不过', validateRecord(tooMany, mildInput).reason === 'too-many');
+  const fixed = salvageRecord(tooMany, mildInput);
+  check('超量规则能被修正', Array.isArray(fixed?.notes) && fixed.notes.length > 0, JSON.stringify(fixed?.notes));
+  check('修正后能通过校验', fixed ? validateRecord(fixed.raw, mildInput).ok : false);
+  check('修正只截断不增内容', fixed?.raw?.rules?.length === 4, String(fixed?.raw?.rules?.length));
+
+  // 镜像规则：去掉一条后仍够 3 条，应该修
+  const mirrored = {
+    ...base,
+    rules: [
+      '一、若旋转木马在第三个座位停下，请立刻上车',
+      '二、若旋转木马在第三个座位停下，请立刻下车',
+      '三、天亮前不要回头',
+      '四、听见钟声先看表',
+    ],
+  };
+  const mirroredFixed = salvageRecord(mirrored, mildInput);
+  check('镜像规则能被去掉', (mirroredFixed?.raw?.rules || []).length === 3, String(mirroredFixed?.raw?.rules?.length));
+  check('去掉镜像后能通过', mirroredFixed ? validateRecord(mirroredFixed.raw, mildInput).ok : false);
+
+  // 内容不足不修：这是造假，不是修正
+  const tooFew = { ...base, rules: ['只有一个规则'] };
+  check('规则太少不修', salvageRecord(tooFew, mildInput) === null);
+  const shortIntro = { ...base, rules: base.rules || tooMany.rules.slice(0, 3), intro: '太短' };
+  check('简介太短不修', salvageRecord(shortIntro, mildInput) === null);
+  check('本来合格就不需要修', salvageRecord({ ...base, rules: tooMany.rules.slice(0, 4) }, mildInput) === null);
+}
+
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 process.exit(fail === 0 ? 0 : 1);
+

@@ -287,6 +287,74 @@ console.log('== 重试要带上具体原因 ==');
   }
 }
 
+/* ── 自动修正：超量规则应该被救回来，而不是整份丢弃 ─────────────── */
+
+console.log('== 超量结构自动修正 ==');
+{
+  const FIX_PORT = 18863;
+  const FIX_APP = 18864;
+  const fixData = mkdtempSync(join(tmpdir(), 'dread-salvage-'));
+
+  const fixMock = spawn(process.execPath, [join('test', 'mock-upstream.mjs'), String(FIX_PORT), '0'], {
+    stdio: 'inherit',
+    env: { ...process.env, MOCK_TOO_MANY: '1' },
+  });
+  const fixApp = spawn(process.execPath, [join('server', 'server.mjs')], {
+    stdio: 'inherit',
+    env: {
+      ...process.env,
+      PORT: String(FIX_APP),
+      HOST: '127.0.0.1',
+      DATA_DIR: fixData,
+      LLM_BASE_URL: `http://127.0.0.1:${FIX_PORT}/v1`,
+      LLM_KEY: 'k',
+      LLM_MODEL: 'mock',
+      RETRIES: '1',
+      DAILY_CAP: '100',
+    },
+  });
+
+  await waitFor('修正实例就绪', async () => {
+    try {
+      return (await fetch(`http://127.0.0.1:${FIX_APP}/api/health`)).ok;
+    } catch {
+      return false;
+    }
+  }, 20000);
+
+  const streamed = await readStream(
+    {
+      dimension: '现实层',
+      difficulty: '微恐',
+      place: '钟楼废墟',
+      fear: '时间与因果',
+      task: '寻找遗失的钥匙',
+      type: '恐怖探索',
+      size: '中型副本',
+      style: '中式恐怖',
+    },
+    `http://127.0.0.1:${FIX_APP}`
+  );
+
+  const events = streamed.events;
+  const done = events.find((e) => e.event === 'done');
+  const salvageStage = events.find((e) => e.event === 'stage' && e.payload.name === 'salvage');
+
+  check('超量规则被自动修正', Boolean(done) && Array.isArray(done.payload.salvaged), JSON.stringify(done?.payload?.salvaged));
+  check('修正说明出现在阶段条', Boolean(salvageStage), JSON.stringify(events.filter((e) => e.event === 'stage').map((e) => e.payload.name)));
+  check('修正后一次通过，没有重试', done?.payload?.attempts === 1, String(done?.payload?.attempts));
+  check('修正后规则数落在区间内', done?.payload?.record?.rules?.length === 4, String(done?.payload?.record?.rules?.length));
+
+  fixApp.kill();
+  fixMock.kill();
+  await sleep(300);
+  try {
+    rmSync(fixData, { recursive: true, force: true });
+  } catch {
+    /* ignore */
+  }
+}
+
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 
 app.kill();
