@@ -2293,3 +2293,11 @@ body[data-share-mode="true"] .preview-panel {
   padding: 4px 6px; border: 1px solid rgba(118,57,62,.45);
   background: rgba(18,14,17,.8); color: #c7bebc; font: 11px var(--serif);
 }
+
+/* 试玩：本局目标（个人最佳） */
+.play-target {
+  margin: 10px 0 0; padding: 7px 12px;
+  border-left: 2px solid rgba(120,150,130,.5);
+  background: rgba(14,22,18,.45);
+  color: #9db3a4; font: 11.5px/1.6 var(--serif);
+}

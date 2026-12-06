@@ -1157,6 +1157,22 @@ function bestLineText() {
 }
 
 /**
+ * 试玩时的目标文案。
+ *
+ * 不能直接套"个人最佳"——`bestPlayForCase` 只是按战绩排序选出的一条记录，
+ * 当账号只有一次失败时，那条就是"最佳"，可写着"个人最佳"只会让人以为这是个好成绩。
+ * 失败的那局如实说，把"越过它"当成目标。
+ */
+function playTargetText() {
+  if (!playBest) return "";
+  if (playBest.endingKind === "lost") {
+    const title = playBest.endingTitle || "理智归零";
+    return `你上一次只走到「${title}」（线索 ${playBest.clue} · ${playBest.turns} 步），这次试着越过它。`;
+  }
+  return bestLineText();
+}
+
+/**
  * 副本预览里的常驻结局图鉴。
  *
  * 结算屏的收集面板只能看一次；想让人"回去补齐"，得能在副本上随时看到进度。
@@ -1593,6 +1609,12 @@ function playView() {
       ${playStatMarkup("时间", run.time, 0, "time")}
       ${playStatMarkup("线索", run.clue, run.clueMax, "clue")}
     </section>
+
+    ${
+      run.status === "playing"
+        ? `<p class="play-target">${playTargetText() ? esc(playTargetText()) : "第一次玩这份副本 —— 打完会记进战绩册。"}</p>`
+        : ""
+    }
 
     ${
       (run.record?.rules || []).length
@@ -4154,6 +4176,7 @@ maybeRenderShareView()
   // 把参数从地址栏去掉，避免刷新时重复提示
   window.history.replaceState({}, "", window.location.pathname);
 })();
+
 
 
 
