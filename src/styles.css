@@ -2027,3 +2027,56 @@ body[data-share-mode="true"] .preview-panel {
 
 /* 小标题（ILLUSTRATION 之类）：4.2 → 4.9 */
 .features-heading small { color: #9c8b8e; }
+
+/* ══════════════════════════════════════════════════════════════════════
+   移动端真实设备适配
+   ══════════════════════════════════════════════════════════════════════
+   模拟视口测不出这三件事：刘海/圆角屏的安全区、iOS 地址栏的 100vh 抖动、
+   软键盘弹起时底部固定元素被顶到键盘上。
+   全部用渐进增强写，不支持的浏览器不受影响。 */
+
+/* 1. 动态视口高度：iOS 上 100vh 是"地址栏收起"的高度，内容会被顶出屏幕 */
+@supports (height: 100dvh) {
+  body { min-height: 100dvh; }
+  .app-frame { min-height: 100dvh; }
+  .main-area { min-height: 100dvh; }
+  @media (max-width: 760px) {
+    .main-area { min-height: calc(100dvh - 104px); }
+  }
+}
+
+/* 2. 安全区：底部吸底按钮与提示条不要被 Home 指示条 / 圆角切掉 */
+@media (max-width: 760px) {
+  .form-actions {
+    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+  /* 页面底部留白，让最后一行内容不被横条压住 */
+  #view-root { padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px)); }
+}
+
+.toast {
+  right: calc(24px + env(safe-area-inset-right, 0px));
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+}
+
+.offline-banner {
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+}
+@media (max-width: 560px) {
+  .offline-banner { bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
+}
+
+/* 侧栏在带圆角的横屏设备上会被切边（iPhone 横屏） */
+.sidebar {
+  padding-left: calc(14px + env(safe-area-inset-left, 0px));
+  padding-right: calc(14px + env(safe-area-inset-right, 0px));
+}
+
+/* 3. 软键盘：底部吸底条在输入时不该跟着浮起来盖住输入框 */
+@media (max-width: 760px) {
+  body[data-keyboard="open"] .form-actions {
+    position: static;
+    background: none;
+    backdrop-filter: none;
+  }
+}

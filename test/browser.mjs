@@ -707,6 +707,35 @@ console.log('== 断网提示 ==');
   check('恢复后提示消失', (await evaluate(`!document.querySelector('.offline-banner')`)) === true);
 }
 
+console.log('== 移动端真实设备适配 ==');
+{
+  // 模拟 iPhone 视口（含安全区不可用时的退化路径）
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 3, mobile: true });
+  await evaluate(`document.querySelector('[data-nav="workbench"]').click()`);
+  await sleep(800);
+
+  const styles = await evaluate(`(() => {
+    const actions = getComputedStyle(document.querySelector('.form-actions'));
+    const root = getComputedStyle(document.querySelector('#view-root'));
+    return {
+      actionsPosition: actions.position,
+      actionsBottom: actions.paddingBottom,
+      rootPaddingBottom: root.paddingBottom,
+      bodyMinHeight: getComputedStyle(document.body).minHeight,
+    };
+  })()`);
+  check('移动端主按钮吸底', styles.actionsPosition === 'sticky', JSON.stringify(styles));
+  check('底部留出安全区', parseFloat(styles.rootPaddingBottom) >= 28, styles.rootPaddingBottom);
+
+  // 键盘态：手动打标记，吸底应失效（避免压住输入框）
+  await evaluate(`document.body.dataset.keyboard = 'open'`);
+  await sleep(200);
+  const kb = await evaluate(`getComputedStyle(document.querySelector('.form-actions')).position`);
+  check('键盘弹起时吸底取消', kb === 'static', String(kb));
+  await evaluate(`document.body.dataset.keyboard = 'closed'`);
+
+  await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+}
 console.log('== 手机布局 ==');
 {
   // 按 iPhone 尺寸模拟，检查横向溢出——这是手机端最常见的破版
@@ -980,6 +1009,7 @@ try {
   /* 占用中就算了，临时目录系统会清 */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 
 
