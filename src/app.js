@@ -1740,6 +1740,33 @@ async function loadPlaybook() {
 }
 
 /**
+ * 账号总览：把"我在这站留下了什么"摊开。
+ *
+ * 六个数字，全是聚合值。不追求精确到每一次点击——
+ * 要的是让人一眼看到自己积累了什么，所以只挑最能代表投入的几项。
+ */
+async function loadAccountOverview() {
+  const box = document.querySelector("#account-overview");
+  if (!box) return;
+  try {
+    const res = await api("/api/account/summary");
+    const o = res.data?.overview;
+    if (!o) throw new Error("empty");
+    const item = (label, value, unit) =>
+      `<div class="overview-item"><strong>${value}</strong><span>${unit}</span><small>${label}</small></div>`;
+    box.innerHTML =
+      item("云端副本", o.cases || 0, "份") +
+      item("系列", o.series || 0, "个") +
+      item("试玩", o.plays || 0, "局") +
+      item("通关", o.clears || 0, "次") +
+      item("收集结局", o.endings || 0, "个") +
+      item("配图", o.images || 0, "张");
+  } catch {
+    box.innerHTML = `<p class="overview-loading">统计暂时取不到，稍后再试。</p>`;
+  }
+}
+
+/**
  * 系列改名：就地编辑。
  *
  * 不用 window.prompt —— 部分浏览器/内嵌环境会直接拦掉，用户点了没反应。
@@ -3137,6 +3164,13 @@ function accountView() {
           </div>
         </section>
         <section class="settings-card">
+          <div class="settings-card-head"><h2>创作与游玩</h2><span class="tag">总览</span></div>
+          <div class="settings-card-body">
+            <div class="overview-grid" id="account-overview"><p class="overview-loading">正在统计…</p></div>
+            <div class="notice-box">数字来自你在服务端保存的副本与对局，换设备登录也能看到。</div>
+          </div>
+        </section>
+        <section class="settings-card">
           <div class="settings-card-head"><h2>修改密码</h2><span class="tag">${user.hasPassword ? "本地密码" : "linux.do 登录"}</span></div>
           <div class="settings-card-body">
             ${
@@ -3752,6 +3786,7 @@ function renderView(viewName) {
     loadCaseCollection();
   }
   if (viewName === "playbook") loadPlaybook();
+  if (viewName === "account") loadAccountOverview();
   crumb.textContent = viewNames[viewName] || viewNames.workbench;
   document.querySelectorAll("[data-nav]").forEach((button) => {
     const active = button.dataset.nav === viewName;
@@ -3860,6 +3895,7 @@ maybeRenderShareView()
   // 把参数从地址栏去掉，避免刷新时重复提示
   window.history.replaceState({}, "", window.location.pathname);
 })();
+
 
 
 

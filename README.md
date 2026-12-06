@@ -274,6 +274,27 @@ endings[] / reward / cost / image / id / label / source / generatedAt`。
   不存在账号时也会跑一次 scrypt，防止用响应时间区分。
 - 所有改状态的接口额外校验 `Origin` 是否同源。
 
+### 账号总览
+
+账号页有一块「创作与游玩」，六个数字回答"我在这站留下了什么"：
+
+```
+2 份      1 个      0 局
+云端副本   系列      试玩
+
+0 次      0 个      1 张
+通关      收集结局   配图
+```
+
+数据来自 `GET /api/account/summary` → `accountOverview()`：全是聚合值，
+不返回任何一份副本内容——账号页只要"我有多少"，没必要把内容再拉一遍。
+
+几个口径是刻意定的：
+
+- **系列**只数有续作的（`seriesOverview().length`），孤副本不算
+- **收集结局**按「副本 + 结局标题」去重，同一结局反复打不计
+- **配图**只数 `status = 'ready'` 的，失败的不算
+
 ### linux.do 登录（OpenID Connect）
 
 linux.do 的 Connect 是标准 OIDC，实现走授权码 + PKCE：

@@ -972,6 +972,55 @@ export function dailySummary(userId) {
   return { plays: row.plays || 0, days: row.days || 0, lastDay: row.lastDay || null };
 }
 
+/**
+ * 账号总览：这个人在这站留下了什么。
+ *
+ * 全是聚合数字，不返回任何一份副本内容——账号页只需要"我有多少"，
+ * 不需要把内容再拉一遍。
+ */
+export function accountOverview(userId) {
+  const db = getDb();
+  const cases = db.prepare('SELECT COUNT(*) AS n FROM cases WHERE user_id = ?').get(userId)?.n || 0;
+  const plays =
+    db
+      .prepare(
+        `SELECT COUNT(*) AS total,
+                SUM(CASE WHEN ending_kind IN ('best','normal') THEN 1 ELSE 0 END) AS clears,
+                MAX(created_at) AS lastAt
+           FROM plays WHERE user_id = ?`
+      )
+      .get(userId) || {};
+  // 收集到的结局：按「副本 + 结局标题」去重
+  const endings =
+    db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM (
+           SELECT DISTINCT case_key, ending_title FROM plays
+            WHERE user_id = ? AND ending_title IS NOT NULL AND ending_title <> ''
+         )`
+      )
+      .get(userId)?.n || 0;
+  // 配图：只算真正画出来的
+  const images =
+    db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM images i
+           JOIN cases c ON c.case_key = i.case_key
+          WHERE c.user_id = ? AND i.status = 'ready'`
+      )
+      .get(userId)?.n || 0;
+
+  return {
+    cases,
+    series: seriesOverview(userId).length,
+    plays: plays.total || 0,
+    clears: plays.clears || 0,
+    endings,
+    images,
+    lastPlayAt: plays.lastAt || null,
+  };
+}
+
 /* ─────────────────────────────────────────── 游客清理 ───────────────── */
 
 /**

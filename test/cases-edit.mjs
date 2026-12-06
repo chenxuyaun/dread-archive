@@ -263,6 +263,21 @@ console.log('== 系列链 ==');
     check('导出记录内容完整', (full.json?.series || [])[0]?.record?.rules?.length > 0, '规则缺失');
     check('导出按顺序', (full.json?.series || []).map((x) => x.title).join('>') === '导出首部>导出次部', (full.json?.series || []).map((x) => x.title).join('>'));
   }
+  // 账号总览
+  {
+    const res = await owner('/api/account/summary');
+    check('总览接口可用', res.json?.ok === true, JSON.stringify(res.json).slice(0, 90));
+    const o = res.json?.overview || {};
+    check('总览有副本数', typeof o.cases === 'number' && o.cases >= 1, String(o.cases));
+    check('总览有试玩数', typeof o.plays === 'number', String(o.plays));
+    check('总览有结局数', typeof o.endings === 'number', String(o.endings));
+    check('总览有配图数', typeof o.images === 'number', String(o.images));
+    check('总览有系列数', typeof o.series === 'number', String(o.series));
+
+    // 游客/别人看不到我的数字
+    const otherView = await other('/api/account/summary');
+    check('别人有独立总览', (otherView.json?.overview?.cases || 0) !== o.cases || otherView.json?.overview?.cases === 0, JSON.stringify(otherView.json?.overview));
+  }
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 
 app.kill();
@@ -273,6 +288,7 @@ try {
   /* ignore */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 
 

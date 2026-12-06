@@ -607,6 +607,22 @@ console.log('== 分享链接 ==');
   await waitFor('回到工作台', () => evaluate(`!!document.querySelector("#generate-button")`), 15000);
 }
 
+  // 账号总览
+  {
+    await evaluate(`document.querySelector('[data-nav="account"]').click()`);
+    await waitFor('账号页渲染', () => evaluate(`document.body.dataset.currentView === "account"`), 10000);
+    const overview = await waitFor(
+      '总览数字出现',
+      () => evaluate(`(() => {
+        const items = document.querySelectorAll('.overview-item');
+        if (!items.length) return null;
+        return { count: items.length, labels: Array.from(items).map((el) => el.querySelector('small')?.textContent) };
+      })()`),
+      15000
+    );
+    check('账号页有创作总览', overview.count === 6, JSON.stringify(overview));
+    check('总览含副本与试玩', overview.labels.includes('云端副本') && overview.labels.includes('试玩'), JSON.stringify(overview.labels));
+  }
 /* ─────────────────────────────────────── 战绩册 ───────────────────── */
 
 console.log('== 战绩册 ==');
@@ -800,6 +816,7 @@ try {
   /* ignore */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 
 

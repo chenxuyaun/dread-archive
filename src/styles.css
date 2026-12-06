@@ -2190,3 +2190,20 @@ body[data-share-mode="true"] .preview-panel {
 
 /* 系列卡片上并排的两个小动作（导出 / 改名） */
 .series-card-head .series-rename + .series-rename { margin-left: 4px; }
+
+/* 账号总览的数字格 */
+.overview-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+.overview-item { padding: 10px 12px; border: 1px solid rgba(118,57,62,.4); background: rgba(18,14,17,.6); text-align: center; }
+.overview-item strong { display: block; color: #e2cfae; font: 500 20px/1.2 var(--mono); }
+.overview-item span { color: #8f807d; font: 9.5px var(--mono); margin-left: 2px; }
+.overview-item small { display: block; margin-top: 3px; color: #9a8b88; font: 10.5px var(--serif); }
+.overview-loading { grid-column: 1 / -1; margin: 0; color: #8d807d; font: 11px var(--mono); }
+
+@media (max-width: 520px) {
+  .overview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* 数字与单位同一行，标签下一行更好读 */
+.overview-item strong { display: inline; }
+.overview-item span { display: inline; font-size: 10.5px; }
+.overview-item small { margin-top: 4px; }
