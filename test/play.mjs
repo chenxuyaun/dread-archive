@@ -296,6 +296,48 @@ console.log('== 关键选择真的影响结果 ==');
   check('一路冒进拿不到最好结局', reckless.endingKind !== 'best', `${reckless.endingKind} clue=${reckless.clue} stance=${reckless.stance}`);
 }
 
+console.log('== 道具 ==');
+{
+  // 观察第 4 回合会捡到一件东西
+  let run = createRun(record);
+  check('开局没有道具', run.items.length === 0, String(run.items.length));
+
+  for (let i = 0; i < 3; i += 1) run = applyChoice(run, 'observe');
+  check('3 回合还没捡到', run.items.length === 0, String(run.items.length));
+  check('3 回合没有用道具选项', !choicesFor(run).some((c) => c.id === 'useItem'));
+
+  run = applyChoice(run, 'observe');
+  check('第 4 回合捡到道具', run.items.length === 1, String(run.items.length));
+  check('道具记了来源实体', Boolean(run.items[0].from), JSON.stringify(run.items[0]));
+  check('日志里有拾取记录', run.log.some((l) => l.kind === 'item'), '缺少 item 日志');
+  check('有道具后出现用道具选项', choicesFor(run).some((c) => c.id === 'useItem'));
+
+  const beforeClue = run.clue;
+  const beforeItems = run.items.length;
+  run = applyChoice(run, 'useItem');
+  check('用掉一件', run.items.length === beforeItems - 1, String(run.items.length));
+  check('线索 +2', run.clue === Math.min(beforeClue + 2, run.clueMax), `${beforeClue} → ${run.clue}`);
+  check('记录了用过的道具', (run.itemsUsed || []).length === 1, JSON.stringify(run.itemsUsed));
+
+  // 没库存时用道具等于没点：不消耗回合
+  const turnBefore = run.turn;
+  const afterEmpty = applyChoice(run, 'useItem');
+  check('没道具时不出选项', !choicesFor(run).some((c) => c.id === 'useItem'));
+  check('空用时状态不变', afterEmpty.turn === turnBefore && afterEmpty.sanity === run.sanity);
+
+  // 最多囤两件
+  let hoard = createRun(record);
+  for (let i = 0; i < 16; i += 1) hoard = applyChoice(hoard, 'observe');
+  check('道具最多两件', hoard.items.length <= 2, String(hoard.items.length));
+
+  // 回放一致性：道具由回合数决定，不是随机的
+  const seq = run.choicesMade.slice();
+  const replay = applySequence(record, seq);
+  check('回放后道具数量一致', (replay.items || []).length === run.items.length, `${(replay.items || []).length} vs ${run.items.length}`);
+  check('回放后资源一致', replay.sanity === run.sanity && replay.clue === run.clue && replay.time === run.time);
+  check('两次回放道具完全相同', JSON.stringify(applySequence(record, seq).items) === JSON.stringify(replay.items));
+}
+
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 process.exitCode = fail === 0 ? 0 : 1;
 

@@ -64,6 +64,15 @@ export const ACTIONS = {
     clue: 1,
     stance: -1,
   },
+  /* 手里有道具时才出现：用掉一件换回资源 */
+  useItem: {
+    id: 'useItem',
+    label: '用道具',
+    desc: '消耗一件在场景里捡到的东西：时间 -1，线索 +2、理智 +1',
+    time: -1,
+    clue: 2,
+    sanity: 1,
+  },
 };
 
 /** 抉择回合才给的两个方向性选项 */
@@ -90,6 +99,8 @@ export function createRun(record, options = {}) {
     ending: null,
     endingKind: null,
     choicesMade: [],
+    // 场景里捡到的东西：只影响资源，不改结局判定，保证回放可复现
+    items: [],
   };
   run.log.push({ kind: 'start', text: `你踏进「${record?.title || '副本'}」。理智 ${startSanity}，时间 ${run.time}。` });
   return run;
@@ -131,7 +142,9 @@ export function currentEncounter(run) {
 export function choicesFor(run) {
   const enc = currentEncounter(run);
   const onChoiceTurn = enc && enc.kind === 'choice';
-  const ids = onChoiceTurn ? [...STANCE_ACTIONS, 'observe'] : ['observe', 'follow', 'force'];
+  const base = onChoiceTurn ? [...STANCE_ACTIONS, 'observe'] : ['observe', 'follow', 'force'];
+  // 手里有道具时多一个选项，放在最后
+  const ids = run.items?.length ? [...base, 'useItem'] : base;
 
   return ids.map((id) => {
     const action = ACTIONS[id];
@@ -168,6 +181,22 @@ export function applyChoice(run, actionId) {
 
   if (actionId === 'observe') {
     next.log.push({ kind: 'good', text: `你停下来观察，记下一处细节。（线索 ${next.clue}，时间 ${next.time}）` });
+    // 每第 4 回合、且手上不到两件时，从实体附近"捡"到一件东西。
+    // 用回合数取模而不是随机：回放只存选择序列，引擎必须完全确定。
+    const entityList = Array.isArray(run.record?.entities) ? run.record.entities : [];
+    if (entityList.length && next.turn % 4 === 0 && next.items.length < 2) {
+      const pick = entityList[next.turn % entityList.length];
+      const item = {
+        name: `${pick?.name || '无名之物'}的残片`,
+        from: pick?.name || '',
+        turn: next.turn,
+      };
+      next.items = [...next.items, item];
+      next.log.push({
+        kind: 'item',
+        text: `你在${item.from ? `「${item.from}」附近` : '角落里'}捡到一件东西：${item.name}。`,
+      });
+    }
   } else if (actionId === 'follow') {
     if (run.clue >= RESOURCE_DEFAULTS.clueForRuleCheck) {
       next.sanity = clamp(next.sanity + 1, 0, next.sanityMax);
@@ -194,6 +223,19 @@ export function applyChoice(run, actionId) {
     // 时间不减，但理智要自己扣：通用分支只处理 time/clue，sanity 一律在分支里算
     next.sanity = clamp(next.sanity - 1, 0, next.sanityMax);
     next.log.push({ kind: 'bad', text: `你押了一把，换回一点线索。（理智 ${next.sanity}，线索 ${next.clue}）` });
+  } else if (actionId === 'useItem') {
+    if (!next.items.length) {
+      // 没东西可用就当没发生：不动资源，也不记这一步
+      return run;
+    }
+    const used = next.items[next.items.length - 1];
+    next.items = next.items.slice(0, -1);
+    next.sanity = clamp(next.sanity + (action.sanity || 0), 0, next.sanityMax);
+    next.itemsUsed = [...(next.itemsUsed || []), used];
+    next.log.push({
+      kind: 'item',
+      text: `你用掉了${used.name}，它替你挡下一点动静。（理智 ${next.sanity}，线索 ${next.clue}）`,
+    });
   }
 
   // 每 3 回合一次规则判定
@@ -313,5 +355,7 @@ export function referenceRun(record) {
   }
   return run;
 }
+
+
 
 

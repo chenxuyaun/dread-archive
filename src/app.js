@@ -1503,7 +1503,8 @@ function handlePlayHotkey(event) {
   const tag = (event.target?.tagName || "").toLowerCase();
   if (tag === "input" || tag === "textarea" || event.target?.isContentEditable) return;
 
-  const index = ["1", "2", "3"].indexOf(event.key);
+  // 有道具时会多出第 4 个选项
+  const index = ["1", "2", "3", "4"].indexOf(event.key);
   if (index < 0) return;
   const buttons = document.querySelectorAll("[data-play-choice]");
   if (!buttons[index]) return;
@@ -1586,6 +1587,17 @@ function playView() {
     </section>
 
     ${
+      run.items?.length
+        ? `<section class="play-inventory" aria-label="随身物品">
+      <p class="play-inventory-label">${icon("seed")}随身物品 <span>${run.items.length} 件</span></p>
+      <div class="play-inventory-row">${run.items
+        .map((item) => `<span class="play-item" title="第 ${item.turn} 回合捡到">${esc(item.name)}</span>`)
+        .join("")}</div>
+    </section>`
+        : ""
+    }
+
+    ${
       enc
         ? `<section class="play-scene">
       <p class="play-scene-kind">${enc.kind === "choice" ? "抉择" : enc.kind === "entity" ? "遭遇" : "场景"}</p>
@@ -1594,7 +1606,7 @@ function playView() {
       ${enc.hint ? `<p class="play-scene-hint">${esc(enc.hint)}</p>` : ""}
     </section>
     <section class="play-choices" aria-label="行动">
-      <p class="play-hint">按 1 / 2 / 3 可以直接选</p>
+      <p class="play-hint">按 1 / 2 / 3 / 4 可以直接选</p>
       ${options
         .map(
           (option) => `<button class="play-choice" type="button" data-play-choice="${esc(option.id)}">
@@ -4114,6 +4126,8 @@ maybeRenderShareView()
   // 把参数从地址栏去掉，避免刷新时重复提示
   window.history.replaceState({}, "", window.location.pathname);
 })();
+
+
 
 
 

@@ -2233,3 +2233,23 @@ body[data-share-mode="true"] .preview-panel {
 /* 「输入用户名 xxx 以确认」要连读，不能用 space-between 把它拆到两头 */
 .delete-confirm-label { justify-content: flex-start; gap: 5px; }
 .delete-confirm-label strong { color: #e0b9a0; font-weight: 500; }
+
+/* 试玩：随身物品 */
+.play-inventory {
+  margin: 10px 0 0; padding: 10px 14px;
+  border: 1px solid rgba(96,120,130,.35);
+  background: rgba(14,20,22,.55);
+}
+.play-inventory-label {
+  margin: 0 0 7px; display: flex; align-items: center; gap: 6px;
+  color: #8fa6ad; font: 10px var(--mono); letter-spacing: .08em;
+}
+.play-inventory-label span { color: #6d8187; }
+.play-inventory-label svg { width: 12px; height: 12px; }
+.play-inventory-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.play-item {
+  padding: 3px 9px;
+  border: 1px solid rgba(120,150,160,.4);
+  background: rgba(30,42,46,.6);
+  color: #c7d6da; font: 11px var(--serif);
+}

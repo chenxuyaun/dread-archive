@@ -617,6 +617,27 @@ console.log('== 试玩：有状态、有资源、会失败 ==');
   const afterKey = await evaluate(`document.querySelector(".play-sub")?.textContent || ""`);
   check('键盘 1/2/3 能推进回合', Boolean(beforeKey) && beforeKey !== afterKey, `${beforeKey} -> ${afterKey}`);
 
+  // 道具：接着当前这一局，观察满 4 回合应该捡到东西，并多出第 4 个选项
+  const items = await evaluate(`(async () => {
+    const click = (id) => {
+      const btn = document.querySelector('[data-play-choice="' + id + '"]');
+      if (btn) btn.click();
+      return Boolean(btn);
+    };
+    for (let i = 0; i < 4; i += 1) {
+      click('observe');
+      await new Promise((r) => setTimeout(r, 260));
+    }
+    return {
+      inventory: document.querySelectorAll('.play-inventory .play-item').length,
+      choices: Array.from(document.querySelectorAll('[data-play-choice]')).map((el) => el.dataset.playChoice),
+      logHasItem: Array.from(document.querySelectorAll('.play-log-line')).some((el) => el.dataset.kind === 'item'),
+    };
+  })()`);
+  check('观察够回合能捡到道具', items.inventory >= 1, JSON.stringify(items));
+  check('有道具时多出用道具选项', items.choices.includes('useItem'), JSON.stringify(items.choices));
+  check('过程里有拾取记录', items.logHasItem === true, JSON.stringify(items));
+
   // 回到副本
   await evaluate(`document.querySelector('[data-play="back"]').click()`);
   await waitFor('回到工作台', () => evaluate(`document.body.dataset.currentView === "workbench"`), 10000);
