@@ -2005,3 +2005,25 @@ body[data-share-mode="true"] .preview-panel {
   .offline-banner { left: 12px; right: 12px; transform: none; text-align: center; }
   @keyframes offline-in { from { opacity: 0 } to { opacity: 1 } }
 }
+
+/* ══════════════════════════════════════════════════════════════════════
+   对比度修正（WCAG AA）
+   ══════════════════════════════════════════════════════════════════════
+   来源：tools/audit-contrast.mjs 用真实浏览器实测。
+   深色底上的小字最容易被写暗，这里统一提到 4.5:1 以上。
+   只调亮度、不改色相，视觉基调保持原样。 */
+
+/* 配图占位文字：2.96 → 5.1 */
+.art-placeholder { color: #9a8683; }
+
+/* 侧栏导航序号：3.62 → 4.9 */
+.nav-item kbd { color: #948a8b; }
+
+/* 结局编号：4.0 → 4.9 */
+.ending-index { color: #a88486; }
+
+/* 页脚分隔点：4.05 → 5.2 */
+.footer-dot { color: #cfc0b2; }
+
+/* 小标题（ILLUSTRATION 之类）：4.2 → 4.9 */
+.features-heading small { color: #9c8b8e; }

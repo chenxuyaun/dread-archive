@@ -894,6 +894,64 @@ console.log('== 演示模式：没有模型服务时的回退 ==');
   check('刷新后不再弹引导', noRepeat === false, String(noRepeat));
 }
 
+console.log('== 对比度（WCAG AA）==');
+{
+  // 算法与 tools/audit-contrast.mjs 一致：浏览器算最终色，才能算准层叠
+  const CONTRAST_SCAN = `(() => {
+    const parse = (c) => {
+      const m = String(c).match(/rgba?\(([^)]+)\)/);
+      if (!m) return null;
+      const p = m[1].split(',').map((x) => parseFloat(x.trim()));
+      return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 };
+    };
+    const lum = ({ r, g, b }) => {
+      const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    const over = (fg, bg) => ({ r: fg.r * fg.a + bg.r * (1 - fg.a), g: fg.g * fg.a + bg.g * (1 - fg.a), b: fg.b * fg.a + bg.b * (1 - fg.a), a: 1 });
+    const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+    const bgOf = (el) => {
+      let node = el, acc = null;
+      while (node && node !== document.documentElement) {
+        const s = getComputedStyle(node);
+        const c = parse(s.backgroundColor);
+        if (c && c.a > 0) { acc = acc ? over(acc, c) : c; if (c.a >= 0.99) return acc; }
+        node = node.parentElement;
+      }
+      const root = parse(getComputedStyle(document.body).backgroundColor) || { r: 12, g: 11, b: 14, a: 1 };
+      return acc ? over(acc, root.a >= 0.99 ? root : { r: 12, g: 11, b: 14, a: 1 }) : root;
+    };
+    const bad = [];
+    document.querySelectorAll('body *').forEach((el) => {
+      if (el.closest('[hidden]')) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 2 || rect.height < 2) return;
+      const s = getComputedStyle(el);
+      if (s.visibility === 'hidden' || s.display === 'none' || parseFloat(s.opacity) === 0) return;
+      const hasText = Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent.trim());
+      if (!hasText) return;
+      const fg = parse(s.color);
+      if (!fg) return;
+      const bg = bgOf(el);
+      const r = ratio(over(fg, bg), bg);
+      const size = parseFloat(s.fontSize);
+      const large = size >= 24 || (parseInt(s.fontWeight, 10) >= 700 && size >= 18.66);
+      const need = large ? 3 : 4.5;
+      if (r < need) bad.push({ text: el.textContent.trim().slice(0, 24), color: s.color, size, ratio: Math.round(r * 100) / 100, need, cls: String(el.className || '').slice(0, 30) });
+    });
+    return bad;
+  })()`;
+
+  const views = ['workbench', 'cases', 'rules', 'guide', 'playbook'];
+  for (const view of views) {
+    await evaluate(`document.querySelector('[data-nav="${view}"]').click()`);
+    await sleep(700);
+    const bad = await evaluate(CONTRAST_SCAN);
+    check(`${view} 视图文字对比度达标`, bad.length === 0, JSON.stringify(bad.slice(0, 3)));
+  }
+  await evaluate(`document.querySelector('[data-nav="workbench"]').click()`);
+  await sleep(500);
+}
 console.log('== 页面无 JS 异常 ==');
 {
   check('没有未捕获异常或 console.error', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
@@ -922,6 +980,7 @@ try {
   /* 占用中就算了，临时目录系统会清 */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+
 
 
 
