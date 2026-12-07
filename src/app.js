@@ -2957,6 +2957,17 @@ async function requestGenerationStream() {
         "success",
         donePayload.attempts > 1 ? `生成完成（第 ${donePayload.attempts} 次尝试通过），已存入历史。` : donePayload.salvaged?.length ? `生成完成（自动修正 ${donePayload.salvaged.length} 处结构问题），已存入历史。` : "生成完成，已存入历史。"
       );
+      // 生成完成后自动收起原始 JSON 控制台，保持左栏清爽（随时可点「展开」回看）
+      const consoleBox = document.querySelector("#build-console");
+      if (consoleBox) {
+        consoleBox.dataset.collapsed = "true";
+        consoleFeed.open = false;
+        const toggleBtn = consoleBox.querySelector('[data-action="toggle-console"]');
+        if (toggleBtn) {
+          toggleBtn.textContent = "展开";
+          toggleBtn.setAttribute("aria-expanded", "false");
+        }
+      }
       revealPreview();
       showContentWarnings(donePayload.warnings);
       showToast("副本生成完成。");

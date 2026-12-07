@@ -895,9 +895,9 @@ body[data-current-view="workbench"] .app-frame::before {
   background-size: cover;
 }
 body[data-current-view="workbench"] .scene-masthead {
-  position: fixed;
-  top: 26px;
-  left: clamp(28px, 2.6vw, 46px);
+  position: absolute;
+  top: 22px;
+  left: clamp(24px, 2.4vw, 42px);
   z-index: 6;
   display: flex;
   align-items: center;
@@ -1112,7 +1112,7 @@ body[data-current-view="workbench"] .scene-epigraph { width: 278px; }
 .scene-masthead,
 .scene-epigraph { display: none; }
 body[data-current-view="workbench"] .scene-masthead { display: flex; }
-body[data-current-view="workbench"] .scene-epigraph { display: block; }
+body[data-current-view="workbench"] .scene-epigraph { display: none; }
 @media (max-width: 1500px) and (min-width: 761px) {
   body[data-current-view="workbench"] .scene-epigraph { display: none; }
 }
@@ -1305,8 +1305,11 @@ body[data-current-view="workbench"] .scene-epigraph { display: block; }
 .art-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; }
 .art-slot { margin: 0; }
 .art-scene { grid-column: 1 / -1; }
-.art-frame { position: relative; overflow: hidden; border: 1px solid rgba(118,85,86,.34); background: #14100f; aspect-ratio: 16 / 9; }
+.art-frame { position: relative; overflow: hidden; border: 1px solid rgba(118,85,86,.34); background: #14100f; aspect-ratio: 16 / 9; transition: min-height .25s ease; }
 .art-entity .art-frame { aspect-ratio: 4 / 3; }
+/* 尚未出图时收紧占位高度，避免大片空白黑框压垮右侧预览布局 */
+.art-slot:not([data-state="ready"]) .art-frame { aspect-ratio: auto; min-height: 82px; }
+.art-entity:not([data-state="ready"]) .art-frame { min-height: 68px; }
 .art-frame img { display: block; width: 100%; height: 100%; object-fit: cover; animation: artFade .5s ease; }
 .art-frame img[hidden] { display: none; }
 @keyframes artFade { from { opacity: 0; } to { opacity: 1; } }
