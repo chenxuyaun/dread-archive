@@ -43,7 +43,7 @@ import {
 import { systemPromptFor, buildUserPrompt } from './prompt.mjs';
 import { beijingDayKey, beijingMinuteOfDay } from './daykey.mjs';
 import { extractJson, validateRecord, describeFailure, salvageRecord, contentWarnings } from './validate.mjs';
-import { openDb, uuid, listCases, insertCase, findCaseForUser, updateCaseForUser, deleteCaseForUser, upsertImage, listImages, findImage, findUserById, findUserByUsername, findUserByLinuxdoSub, createUser, touchLogin, bindLinuxdo, saveOauthState, takeOauthState, purgeGuestAccounts, takeDailyUsage, readDailyUsage, purgeUsageBefore, insertPlay, listPlays, playStats, casePopularity, unlockedEndings, listPlaysByDay, dailyStats, bestPlayForCase, bestPlayForDay, playSummary, dailySummary, findActiveShare, createShare, revokeShares, findSharePayload, incrementShareViews, seriesOf, seriesOverview, renameSeries, accountOverview, exportUserData, deleteUserAccount, importUserData } from './db.mjs';
+import { openDb, uuid, listCases, insertCase, findCaseForUser, updateCaseForUser, deleteCaseForUser, upsertImage, listImages, findImage, findUserById, findUserByUsername, findUserByLinuxdoSub, createUser, touchLogin, bindLinuxdo, saveOauthState, takeOauthState, purgeGuestAccounts, adoptGuestData, takeDailyUsage, readDailyUsage, purgeUsageBefore, insertPlay, listPlays, playStats, casePopularity, unlockedEndings, listPlaysByDay, dailyStats, bestPlayForCase, bestPlayForDay, playSummary, dailySummary, findActiveShare, createShare, revokeShares, findSharePayload, incrementShareViews, seriesOf, seriesOverview, renameSeries, accountOverview, exportUserData, deleteUserAccount, importUserData } from './db.mjs';
 import {
   register as registerUser,
   login as loginUser,
@@ -52,6 +52,8 @@ import {
   issueSession,
   sessionCookie,
   clearCookie,
+  clearGuestCookie,
+  readGuestUser,
   isSecureRequest,
   resolveActor,
   changePassword,
@@ -945,6 +947,7 @@ function handleHealth(req, res) {
     dailyUsed: dailyUsed(),
     dailyCap: CFG.dailyCap,
     dimensions: dimensionBrief().length,
+    imageQueueLength: imageQueue.length + (imageWorkerRunning ? 1 : 0),
   });
 }
 
@@ -980,6 +983,19 @@ async function readJsonBody(req, res, { maxBytes = MAX_BODY_BYTES } = {}) {
   }
 }
 
+/** 若当前浏览器带有游客身份，将其副本/分享/战绩过户到正式账号 */
+function adoptCurrentGuest(req, targetUser) {
+  const guest = readGuestUser(req);
+  if (!guest || guest.id === targetUser.id) return { adopted: false, cases: 0, shares: 0, plays: 0 };
+  const moved = adoptGuestData(guest.id, targetUser.id);
+  if (moved.cases || moved.plays || moved.shares) {
+    console.log(
+      `[dread] 游客数据转正 from=${guest.username} to=${targetUser.username} cases=${moved.cases} plays=${moved.plays} shares=${moved.shares}`
+    );
+  }
+  return { adopted: true, ...moved };
+}
+
 async function handleRegister(req, res) {
   if (!sameOriginOk(req)) {
     sendJson(res, 403, { ok: false, kind: 'forbidden' });
@@ -994,13 +1010,18 @@ async function handleRegister(req, res) {
     return;
   }
 
+  const migrated = adoptCurrentGuest(req, result.user);
   const { token } = issueSession(result.user, { ip: clientIp(req), userAgent: req.headers['user-agent'] });
   const secure = isSecureRequest(req);
+  const cookies = migrated.adopted
+    ? [sessionCookie(token, { secure }), clearGuestCookie()]
+    : sessionCookie(token, { secure });
   sendJsonWith(
     res,
     200,
     {
       ok: true,
+      migratedCases: migrated.cases,
       user: {
         id: result.user.id,
         username: result.user.username,
@@ -1008,7 +1029,7 @@ async function handleRegister(req, res) {
         avatarUrl: result.user.avatar_url,
       },
     },
-    { 'Set-Cookie': sessionCookie(token, { secure }) }
+    { 'Set-Cookie': cookies }
   );
   console.log(`[dread] 注册成功 user=${result.user.username} ip=${maskIp(clientIp(req))}`);
 }
@@ -1029,13 +1050,18 @@ async function handleLogin(req, res) {
   }
 
   touchLogin(result.user.id);
+  const migrated = adoptCurrentGuest(req, result.user);
   const { token } = issueSession(result.user, { ip: clientIp(req), userAgent: req.headers['user-agent'] });
   const secure = isSecureRequest(req);
+  const cookies = migrated.adopted
+    ? [sessionCookie(token, { secure }), clearGuestCookie()]
+    : sessionCookie(token, { secure });
   sendJsonWith(
     res,
     200,
     {
       ok: true,
+      migratedCases: migrated.cases,
       user: {
         id: result.user.id,
         username: result.user.username,
@@ -1043,7 +1069,7 @@ async function handleLogin(req, res) {
         avatarUrl: result.user.avatar_url,
       },
     },
-    { 'Set-Cookie': sessionCookie(token, { secure }) }
+    { 'Set-Cookie': cookies }
   );
   console.log(`[dread] 登录成功 user=${result.user.username} ip=${maskIp(clientIp(req))}`);
 }
@@ -1228,9 +1254,13 @@ async function handleLinuxdoCallback(req, res, query) {
     }
 
     touchLogin(user.id);
+    const migrated = adoptCurrentGuest(req, user);
     const { token } = issueSession(user, { ip: clientIp(req), userAgent: req.headers['user-agent'] });
     const secure = isSecureRequest(req);
-    redirect(res, '/?login=ok', { 'Set-Cookie': sessionCookie(token, { secure }) });
+    const cookies = migrated.adopted
+      ? [sessionCookie(token, { secure }), clearGuestCookie()]
+      : sessionCookie(token, { secure });
+    redirect(res, '/?login=ok', { 'Set-Cookie': cookies });
     console.log(`[dread] linux.do 登录成功 user=${user.username}`);
   } catch (err) {
     console.error(`[dread] linux.do 登录失败: ${String(err?.message || err).slice(0, 200)}`);
@@ -1306,6 +1336,155 @@ function handleCaseDelete(req, res, user, caseKey) {
  */
 const inflightImages = new Map();
 
+/**
+ * 进程内串行生图队列（concurrency=1）。
+ * 前端触发批量配图后立即返回 202，服务端在后台逐张落盘；
+ * 用户切去试玩、切页面或手机切后台都不会打断剩余配图。
+ */
+const imageQueue = [];
+const queuedImageKeys = new Set();
+let imageWorkerRunning = false;
+
+function targetKindFor(record, target) {
+  if (target.startsWith('entity-')) return record.genre === 'horror' || !record.genre ? '怪物' : '角色/实体';
+  if (target === 'prop') return '道具';
+  return '场景';
+}
+
+async function executeIllustrateTarget({ user, ip, caseKey, target, record, prompt }) {
+  const flightKey = `${user.id}:${caseKey}:${target}`;
+  const existing = inflightImages.get(flightKey);
+  if (existing) {
+    const shared = await existing;
+    return shared.ok ? { ...shared, coalesced: true } : shared;
+  }
+
+  const kind = targetKindFor(record, target);
+  const quota = imageQuotaTake(user.id, ip);
+  if (!quota.ok) {
+    const message =
+      quota.reason === 'hourly'
+        ? '配图太频繁了，休息一会儿再试（每小时有上限）。'
+        : '今天的配图额度用完了，明天再来（登录后额度更高）。';
+    upsertImage({ caseKey, target, kind, label: target, prompt, file: null, mime: null, status: 'failed', error: message });
+    return { ok: false, kind: 'image-quota', target, message };
+  }
+
+  const started = Date.now();
+  const task = (async () => {
+    try {
+      const { buffer, mime } = await generateImage({ config: IMAGE, prompt });
+      const { rel } = saveImage({ rootDir: IMAGE_DIR, caseKey, target, buffer, mime });
+      upsertImage({
+        caseKey,
+        target,
+        kind,
+        label: target,
+        prompt,
+        file: rel,
+        mime,
+        status: 'ready',
+      });
+      console.log(`[dread] 配图成功 user=${user.username} key=${caseKey} target=${target} ms=${Date.now() - started}`);
+      METRICS.image.ok += 1;
+      noteDuration(METRICS.image.durations, Date.now() - started);
+      return { ok: true, target, url: `/media/${caseKey}/${target}`, kind, mime };
+    } catch (err) {
+      console.error(`[dread] 配图失败 user=${user.username} key=${caseKey} target=${target}: ${String(err?.message || err).slice(0, 200)}`);
+      METRICS.image.fail += 1;
+      upsertImage({ caseKey, target, kind, label: target, prompt, file: null, mime: null, status: 'failed', error: '生成失败' });
+      return { ok: false, kind: 'image-failed', target, message: '这张图没画出来，可以单独重试' };
+    } finally {
+      inflightImages.delete(flightKey);
+    }
+  })();
+
+  inflightImages.set(flightKey, task);
+  return task;
+}
+
+async function pumpImageQueue() {
+  if (imageWorkerRunning) return;
+  imageWorkerRunning = true;
+  try {
+    while (imageQueue.length > 0 && !shuttingDown) {
+      const job = imageQueue.shift();
+      if (!job) continue;
+      const key = `${job.caseKey}:${job.target}`;
+      try {
+        await executeIllustrateTarget(job);
+      } catch (err) {
+        console.error(`[dread] 后台配图队列异常 key=${job.caseKey} target=${job.target}: ${String(err?.message || err).slice(0, 160)}`);
+      } finally {
+        queuedImageKeys.delete(key);
+      }
+    }
+  } finally {
+    imageWorkerRunning = false;
+  }
+}
+
+async function handleIllustrateBatch(req, res, user, caseKey) {
+  if (!sameOriginOk(req)) {
+    sendJson(res, 403, { ok: false, kind: 'forbidden' });
+    return;
+  }
+  const body = await readJsonBody(req, res);
+  if (body === undefined) return;
+
+  const record = findCaseForUser(caseKey, user.id);
+  if (!record) {
+    sendJson(res, 404, { ok: false, kind: 'not-found' });
+    return;
+  }
+  if (!IMAGE.enabled) {
+    sendJson(res, 200, { ok: false, kind: 'images-disabled', message: '生图通道未配置' });
+    return;
+  }
+
+  const force = Boolean(body?.force);
+  const existingMap = new Map(listImages(caseKey).map((item) => [item.target, item]));
+  const planned = planImages(record, IMAGE.maxImages);
+  const ip = clientIp(req);
+  const queued = [];
+
+  for (const item of planned) {
+    const prev = existingMap.get(item.target);
+    if (!force && prev && prev.status === 'ready') continue;
+    const prompt = buildImagePrompt(record, item.target);
+    if (!prompt) continue;
+    const kind = targetKindFor(record, item.target);
+    const qKey = `${caseKey}:${item.target}`;
+    if (!queuedImageKeys.has(qKey)) {
+      upsertImage({
+        caseKey,
+        target: item.target,
+        kind,
+        label: item.label || item.target,
+        prompt,
+        file: prev?.file || null,
+        mime: prev?.mime || null,
+        status: 'pending',
+        error: null,
+      });
+      queuedImageKeys.add(qKey);
+      imageQueue.push({ user, ip, caseKey, target: item.target, record, prompt });
+    }
+    queued.push(item.target);
+  }
+
+  if (queued.length > 0) {
+    pumpImageQueue().catch(() => {});
+  }
+
+  sendJson(res, 202, {
+    ok: true,
+    queued,
+    queueLength: imageQueue.length + (imageWorkerRunning ? 1 : 0),
+    images: listImages(caseKey),
+  });
+}
+
 async function handleIllustrate(req, res, user, isGuest = false) {
   if (!sameOriginOk(req)) {
     sendJson(res, 403, { ok: false, kind: 'forbidden' });
@@ -1347,64 +1526,7 @@ async function handleIllustrate(req, res, user, isGuest = false) {
     return;
   }
 
-  const flightKey = `${user.id}:${caseKey}:${target}`;
-  const existing = inflightImages.get(flightKey);
-  if (existing) {
-    const shared = await existing;
-    sendJson(res, 200, shared.ok ? { ...shared, coalesced: true } : shared);
-    return;
-  }
-
-  // 额度在真正花钱之前扣
-  const quota = imageQuotaTake(user.id, clientIp(req));
-  if (!quota.ok) {
-    const message =
-      quota.reason === 'hourly'
-        ? '配图太频繁了，休息一会儿再试（每小时有上限）。'
-        : '今天的配图额度用完了，明天再来（登录后额度更高）。';
-    sendJson(res, 200, { ok: false, kind: 'image-quota', message });
-    return;
-  }
-
-  const kind = target.startsWith('entity-')
-    ? record.genre === 'horror' || !record.genre
-      ? '怪物'
-      : '角色/实体'
-    : target === 'prop'
-      ? '道具'
-      : '场景';
-
-  const started = Date.now();
-  const task = (async () => {
-    try {
-      const { buffer, mime } = await generateImage({ config: IMAGE, prompt });
-      const { rel } = saveImage({ rootDir: IMAGE_DIR, caseKey, target, buffer, mime });
-      upsertImage({
-        caseKey,
-        target,
-        kind,
-        label: target,
-        prompt,
-        file: rel,
-        mime,
-        status: 'ready',
-      });
-      console.log(`[dread] 配图成功 user=${user.username} key=${caseKey} target=${target} ms=${Date.now() - started}`);
-      METRICS.image.ok += 1;
-      noteDuration(METRICS.image.durations, Date.now() - started);
-      return { ok: true, target, url: `/media/${caseKey}/${target}`, kind, mime };
-    } catch (err) {
-      console.error(`[dread] 配图失败 user=${user.username} key=${caseKey} target=${target}: ${String(err?.message || err).slice(0, 200)}`);
-      METRICS.image.fail += 1;
-      upsertImage({ caseKey, target, kind, label: target, prompt, file: null, mime: null, status: 'failed', error: '生成失败' });
-      return { ok: false, kind: 'image-failed', target, message: '这张图没画出来，可以单独重试' };
-    } finally {
-      inflightImages.delete(flightKey);
-    }
-  })();
-
-  inflightImages.set(flightKey, task);
-  const outcome = await task;
+  const outcome = await executeIllustrateTarget({ user, ip: clientIp(req), caseKey, target, record, prompt });
   sendJson(res, 200, outcome);
 }
 
@@ -2208,6 +2330,13 @@ async function route(req, res) {
     sendJson(res, 200, { ok: true, images: listImages(caseKey) });
     return;
   }
+  if (pathname.startsWith('/api/cases/') && pathname.endsWith('/illustrate') && req.method === 'POST') {
+    const actor = requireActor(req, res);
+    if (!actor) return;
+    const caseKey = decodeURIComponent(pathname.slice('/api/cases/'.length, -'/illustrate'.length));
+    handleIllustrateBatch(req, res, actor.user, caseKey).catch((err) => fail(res, err));
+    return;
+  }
   /* ── 分享（创建/撤销要登录；读取公开）──
      必须排在「删除副本」之前：DELETE /api/cases/<key>/share 也是
      /api/cases/ 开头，路由顺序反了会被删副本那条抢先吃掉（实测踩到）。 */
@@ -2438,7 +2567,9 @@ server.listen(CFG.port, process.env.HOST || '127.0.0.1', () => {
     `[dread] 监听 ${process.env.HOST || '127.0.0.1'}:${CFG.port} | public=${PUBLIC_DIR} | ` +
       `model=${CFG.model} configured=${Boolean(CFG.key && CFG.endpoint)} ` +
       `maxTokens=${CFG.maxTokens > 0 ? CFG.maxTokens : 'upstream-default'} ` +
-      `retries=${CFG.retries} dailyCap=${CFG.dailyCap} | day=${beijingDayKey()} used=${dailyUsed()}`
+      `retries=${CFG.retries} dailyCap=${CFG.dailyCap} | ` +
+      `image=${IMAGE.enabled ? `${IMAGE.model}(timeout=${IMAGE.timeoutMs}ms,max=${IMAGE.maxImages})` : 'off'} | ` +
+      `day=${beijingDayKey()} used=${dailyUsed()}`
   );
   if (!CFG.key || !CFG.endpoint) {
     console.warn('[dread] 未配置 LLM_KEY / LLM_BASE_URL —— 前端会显示「演示模式」，生成按钮回退到预设样例。');

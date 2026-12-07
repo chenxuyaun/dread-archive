@@ -1374,6 +1374,42 @@ export function purgeGuestAccounts(beforeIso) {
   return { rows, files };
 }
 
+/**
+ * 游客转正：把当前浏览器游客账号下的副本、分享与对局记录过户到正式账号。
+ *
+ * images 表只挂 case_key，图片文件按 data/images/<caseKey>/ 存放，
+ * 所以更新 cases / shares / plays 的 user_id 即可无损带走全部配图与分享。
+ */
+export function adoptGuestData(guestUserId, targetUserId) {
+  if (!guestUserId || !targetUserId || guestUserId === targetUserId) {
+    return { cases: 0, shares: 0, plays: 0 };
+  }
+  const d = getDb();
+  const guest = d.prepare('SELECT id, username FROM users WHERE id = ?').get(guestUserId);
+  if (!guest || !String(guest.username || '').startsWith('guest_')) {
+    return { cases: 0, shares: 0, plays: 0 };
+  }
+  const target = d.prepare('SELECT id FROM users WHERE id = ?').get(targetUserId);
+  if (!target) return { cases: 0, shares: 0, plays: 0 };
+
+  d.exec('BEGIN');
+  try {
+    const cases = d.prepare('UPDATE cases SET user_id = ? WHERE user_id = ?').run(targetUserId, guestUserId).changes;
+    const shares = d.prepare('UPDATE shares SET user_id = ? WHERE user_id = ?').run(targetUserId, guestUserId).changes;
+    const plays = d.prepare('UPDATE plays SET user_id = ? WHERE user_id = ?').run(targetUserId, guestUserId).changes;
+    d.prepare('DELETE FROM users WHERE id = ?').run(guestUserId);
+    d.exec('COMMIT');
+    return { cases, shares, plays };
+  } catch (err) {
+    try {
+      d.exec('ROLLBACK');
+    } catch {
+      /* ignore */
+    }
+    throw err;
+  }
+}
+
 
 
 

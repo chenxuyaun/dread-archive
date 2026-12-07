@@ -263,6 +263,24 @@ console.log('== 登出 ==');
   check('登出后看不到账号里的副本', list.json?.cases?.length === 0, JSON.stringify(list.json).slice(0, 120));
 }
 
+console.log('== 游客转正数据过户 ==');
+{
+  const migrating = client();
+  const saved = await migrating.request('/api/cases', { method: 'POST', body: { record: { title: '游客转正测试副本', place: '车站' } } });
+  check('游客先存下一份副本', saved.json?.ok === true && Boolean(saved.json?.caseKey));
+  const reg = await migrating.request('/api/auth/register', {
+    method: 'POST',
+    body: { username: `adopt${Date.now() % 100000}`, password: 'adopt-pass-1' },
+  });
+  check('游客注册转正返回 migratedCases=1', reg.json?.ok === true && reg.json?.migratedCases === 1, JSON.stringify(reg.json).slice(0, 140));
+  const list = await migrating.request('/api/cases');
+  check(
+    '转正后正式账号能看到游客期间保存的副本',
+    (list.json?.cases || []).some((c) => c.caseKey === saved.json?.caseKey),
+    JSON.stringify(list.json).slice(0, 160)
+  );
+}
+
 console.log('== 其他保护 ==');
 {
   const cfg = await guest.request('/api/auth/config');

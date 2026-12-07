@@ -170,6 +170,25 @@ const request = client();
   check('并发两次请求都拿到成功结果', r1.json?.ok === true && r2.json?.ok === true, JSON.stringify({ r1: r1.json, r2: r2.json }).slice(0, 180));
   check('上游只被实际调用一次', calls - beforeCalls === 1, `实际新增 ${calls - beforeCalls} 次`);
   check('其中一个响应标记 coalesced', Boolean(r1.json?.coalesced || r2.json?.coalesced));
+
+  console.log('\n== 服务端后台配图队列（POST /api/cases/:key/illustrate） ==');
+  const created2 = await request('/api/cases', { method: 'POST', body: { record } });
+  const caseKey2 = created2.json?.caseKey;
+  const beforeBatchCalls = calls;
+  const [b1, b2] = await Promise.all([
+    request(`/api/cases/${caseKey2}/illustrate`, { method: 'POST', body: { force: false } }),
+    request(`/api/cases/${caseKey2}/illustrate`, { method: 'POST', body: { force: false } }),
+  ]);
+  check('批量入队返回 202', b1.status === 202 && b1.json?.ok === true, JSON.stringify(b1.json).slice(0, 160));
+  check('入队列表含 scene 与 entity-0', Array.isArray(b1.json?.queued) && b1.json.queued.includes('scene') && b1.json.queued.includes('entity-0'));
+  const readyAll = await waitFor('后台队列画完两张图', async () => {
+    const res = await request(`/api/cases/${caseKey2}/images`);
+    const imgs = res.json?.images || [];
+    const ready = imgs.filter((i) => i.status === 'ready');
+    return ready.length >= 2 ? ready : null;
+  });
+  check('后台队列将两张图都画到 ready', readyAll.length === 2);
+  check('重复提交批量入队不会重复调用上游', calls - beforeBatchCalls === 2, `实际调用 ${calls - beforeBatchCalls} 次`);
 }
 
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);

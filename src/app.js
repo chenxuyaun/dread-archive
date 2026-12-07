@@ -2258,6 +2258,85 @@ function markArtSlot(target, state, note) {
  * 为什么串行而不是并发：上游生图并发通常只有 1，
  * 一次性打 4 个只会排队，还可能被限流。串行还能让用户一张张看到结果。
  */
+/** 把服务端返回的配图状态同步到当前工作台 DOM，返回是否还有在途（pending）任务 */
+function applyImagesSnapshot(caseKey, images = []) {
+  const totalSlots = document.querySelectorAll("[data-art-target]").length || images.length;
+  let ready = 0;
+  let pending = 0;
+  let failed = 0;
+
+  for (const item of images) {
+    const slot = document.querySelector(`[data-art-target="${item.target}"]`);
+    if (item.status === "ready") {
+      ready += 1;
+      if (slot && slot.dataset.state !== "ready") {
+        fillArtSlot(item.target, `/media/${caseKey}/${item.target}?v=${Date.now()}`);
+      } else if (item.target === "scene" && !document.querySelector("#case-cover")?.dataset.generated) {
+        applySceneCover(`/media/${caseKey}/${item.target}?v=${Date.now()}`);
+      }
+    } else if (item.status === "pending") {
+      pending += 1;
+      if (slot) {
+        const em = slot.querySelector(".art-placeholder em");
+        if (em) {
+          if (!slot.dataset.origLabel) slot.dataset.origLabel = em.textContent || "";
+          em.textContent = `${slot.dataset.origLabel || "配图"} · 后台绘制中…`;
+        }
+        slot.dataset.state = "loading";
+      }
+    } else if (item.status === "failed") {
+      failed += 1;
+      if (slot) {
+        markArtSlot(item.target, "failed", item.error && /额度/.test(item.error) ? "额度用完" : "没画出来（可点重画）");
+      }
+    }
+  }
+
+  if (pending > 0) {
+    const done = ready + failed;
+    const stepText = `${Math.min(done + 1, totalSlots)} / ${totalSlots}`;
+    setArtProgress(`后台绘制中（已完成 ${ready} / ${totalSlots}，切页或试玩不中断）…`);
+    if (!document.querySelector("#case-cover")?.dataset.generated) {
+      setCoverIllustrating(true, `正在绘制 AI 配图 ${stepText}…`);
+    }
+    return true;
+  }
+
+  setCoverIllustrating(false);
+  if (images.length) {
+    setArtProgress(failed ? `完成 ${ready} 张，${failed} 张失败（可重试）` : `完成 ${ready} 张`);
+  }
+  return false;
+}
+
+/** 轻量轮询服务端后台配图队列：离开工作台自动停轮询，但服务端队列继续画 */
+async function pollCaseImages(caseKey, token) {
+  if (!caseKey) return;
+  try {
+    for (let round = 0; round < 160; round += 1) {
+      if (token !== illustrateToken || currentCaseKey !== caseKey) return;
+      await new Promise((r) => window.setTimeout(r, 3000));
+      if (token !== illustrateToken || currentCaseKey !== caseKey) return;
+      try {
+        const res = await api(`/api/cases/${encodeURIComponent(caseKey)}/images`);
+        if (token !== illustrateToken || currentCaseKey !== caseKey) return;
+        const stillPending = applyImagesSnapshot(caseKey, res.data?.images || []);
+        if (!stillPending) {
+          syncCloudCases().catch(() => {});
+          return;
+        }
+      } catch {
+        /* 单次轮询抖动不中断，下一轮继续 */
+      }
+    }
+  } finally {
+    if (token === illustrateToken) {
+      illustrateBusy = false;
+      setCoverIllustrating(false);
+    }
+  }
+}
+
 async function illustrateCurrent({ force = false } = {}) {
   if (!account.images) {
     showToast("服务端还没配置生图通道。");
@@ -2271,95 +2350,54 @@ async function illustrateCurrent({ force = false } = {}) {
   const token = ++illustrateToken;
 
   try {
-    if (!currentCaseKey || force) {
+    if (!currentCaseKey) {
       const key = await persistCase(record);
       if (token !== illustrateToken) return;
       if (!key) {
         setArtProgress("保存副本失败，配图未开始");
+        illustrateBusy = false;
         return;
       }
-      if (force) {
-        // 重新生成要先把旧图从界面上撤下来，否则看起来像没反应
-        resetCover(record);
-        document.querySelectorAll(".art-slot").forEach((slot) => {
-          const img = slot.querySelector("img");
-          if (img) {
-            img.hidden = true;
-            img.removeAttribute("src");
-          }
-          delete slot.dataset.usedAsCover;
-          slot.dataset.state = "pending";
-        });
-      }
+    }
+    const targetKey = currentCaseKey;
+    if (force) {
+      // 重新生成要先把旧图从界面上撤下来，否则看起来像没反应
+      resetCover(record);
+      document.querySelectorAll(".art-slot").forEach((slot) => {
+        const img = slot.querySelector("img");
+        if (img) {
+          img.hidden = true;
+          img.removeAttribute("src");
+        }
+        delete slot.dataset.usedAsCover;
+        slot.dataset.state = "pending";
+      });
     }
 
-    const slots = Array.from(document.querySelectorAll("[data-art-target]"));
-    if (!slots.length) return;
-
-    let done = 0;
-    let failed = 0;
-    for (const slot of slots) {
-      // 页面重渲染/账号切换后，这一轮就作废，别再往失效的节点里塞图
-      if (token !== illustrateToken) return;
-      const target = slot.dataset.artTarget;
-      const stepLabel = `${done + failed + 1} / ${slots.length}`;
-      setArtProgress(`正在画 ${stepLabel}…`);
-      if (target === "scene" || !document.querySelector("#case-cover")?.dataset.generated) {
-        setCoverIllustrating(true, `正在绘制 AI 配图 ${stepLabel}…`);
-      }
-      const em = slot.querySelector(".art-placeholder em");
-      if (em) {
-        if (!slot.dataset.origLabel) slot.dataset.origLabel = em.textContent || "";
-        em.textContent = `${slot.dataset.origLabel || "配图"} · 绘制中…`;
-      }
-      slot.dataset.state = "loading";
-
-      try {
-        const res = await api("/api/illustrate", { method: "POST", body: { caseKey: currentCaseKey, target } });
-        if (token !== illustrateToken) return;
-        if (res.data?.ok && res.data.url) {
-          fillArtSlot(target, `${res.data.url}?v=${Date.now()}`);
-          done += 1;
-        } else {
-          // 网关 502/503/504 时服务端可能其实已经落盘成功，补查一次
-          const recovered = !res.data ? await recoverReadyImage(currentCaseKey, target) : null;
-          if (token !== illustrateToken) return;
-          if (recovered) {
-            fillArtSlot(target, recovered);
-            done += 1;
-            continue;
-          }
-          markArtSlot(
-            target,
-            "failed",
-            res.data?.kind === "images-disabled" ? "未启用" : res.data?.kind === "image-quota" ? "额度用完" : "没画出来（可点重画）"
-          );
-          failed += 1;
-          if (res.data?.kind === "image-quota") {
-            setArtProgress(res.data.message || "配图额度用完了");
-            showToast(res.data.message || "配图额度用完了。");
-            return;
-          }
-        }
-      } catch {
-        if (token !== illustrateToken) return;
-        const recovered = await recoverReadyImage(currentCaseKey, target);
-        if (token !== illustrateToken) return;
-        if (recovered) {
-          fillArtSlot(target, recovered);
-          done += 1;
-          continue;
-        }
-        markArtSlot(target, "failed", "网络错误（可点重画）");
-        failed += 1;
-      }
+    const res = await api(`/api/cases/${encodeURIComponent(targetKey)}/illustrate`, {
+      method: "POST",
+      body: { force },
+    });
+    if (token !== illustrateToken) return;
+    if (!res.data?.ok) {
+      setArtProgress(res.data?.message || "启动后台配图失败");
+      if (res.data?.message) showToast(res.data.message);
+      illustrateBusy = false;
+      setCoverIllustrating(false);
+      return;
     }
-    setArtProgress(failed ? `完成 ${done} 张，${failed} 张失败（可重试）` : `完成 ${done} 张`);
-    // 让服务端档案列表带上最新的 sceneUrl，下次进档案库直接是对的封面
-    if (token === illustrateToken) syncCloudCases().catch(() => {});
-  } finally {
-    // 只有自己还是当前轮次时才释放，否则会把新一轮的锁提前打开
+
+    const stillPending = applyImagesSnapshot(targetKey, res.data.images || []);
+    if (stillPending) {
+      // 不阻塞当前函数，交由轻量轮询持续回填
+      pollCaseImages(targetKey, token);
+      return;
+    }
+    illustrateBusy = false;
+    syncCloudCases().catch(() => {});
+  } catch {
     if (token === illustrateToken) {
+      setArtProgress("触发配图失败，可点「重新生成配图」重试");
       illustrateBusy = false;
       setCoverIllustrating(false);
     }
@@ -2450,17 +2488,18 @@ async function illustrateOne(target) {
   }
 }
 
-/** 打开一份已有副本时，把已经画好的图挂回去，不重复生成 */async function loadCaseImages(caseKey) {
+/** 打开一份已有副本或切回工作台时，把已画好的图挂回去；若后台仍在画则续上轮询 */
+async function loadCaseImages(caseKey) {
   if (!caseKey) return;
   try {
     const res = await api(`/api/cases/${encodeURIComponent(caseKey)}/images`);
+    if (currentCaseKey !== caseKey) return;
     const images = res.data?.images || [];
-    images.forEach((item) => {
-      if (item.status === "ready") fillArtSlot(item.target, `/media/${caseKey}/${item.target}`);
-    });
-    if (images.length) {
-      const ready = images.filter((i) => i.status === "ready").length;
-      setArtProgress(`已有 ${ready} 张配图`);
+    const stillPending = applyImagesSnapshot(caseKey, images);
+    if (stillPending && !illustrateBusy) {
+      illustrateBusy = true;
+      const token = ++illustrateToken;
+      pollCaseImages(caseKey, token);
     }
   } catch {
     /* 拿不到已生成的图不影响看副本 */
@@ -2787,6 +2826,8 @@ function restoreGenerationUi() {
     lastFinishedShown = true;
     showToast(`上次生成已完成：${lastFinishedTitle}，已存进「我的副本」。`);
   }
+  // 切回工作台时自动挂回当前副本的已落盘/在途配图
+  if (currentCaseKey) loadCaseImages(currentCaseKey);
 }
 
 function consoleLog(text, level = "info") {
@@ -3334,9 +3375,10 @@ function artMarkup(record) {
   </section>`;
 }
 
-function entitiesMarkup(entities = []) {
+function entitiesMarkup(entities = [], genre = "horror") {
   if (!entities.length) return "";
-  return `<section class="preview-features entity-section"><div class="features-heading"><h3>诡异实体</h3><small>ENTITIES / 0${entities.length}</small></div>
+  const heading = genre === "urban_martial" ? "关键人物与强敌" : genre === "cultivation" ? "关键人物与灵物" : "诡异实体";
+  return `<section class="preview-features entity-section"><div class="features-heading"><h3>${heading}</h3><small>ENTITIES / 0${entities.length}</small></div>
     ${entities
       .map(
         (entity, index) => `<div class="entity-row"><span class="feature-mark">0${index + 1}</span><div><strong>${esc(entity.name)}</strong>
@@ -3418,7 +3460,7 @@ function previewMarkup(record = currentRecord, options = {}) {
       ${share ? "" : `<div class="preview-collection" id="case-collection" hidden></div>
       <div class="series-chain" id="series-chain" hidden></div>`}
       <section class="preview-features"><div class="features-heading"><h3>副本特色</h3><small>CASE SIGNALS</small></div><div class="feature-row"><span class="feature-mark">01</span><div><strong id="case-source">${record.genre && record.genre !== "horror" ? "题材核心" : "异常机制"} · ${esc(record.fear)}</strong><p id="case-mechanism">${esc(record.mechanism)}</p></div></div><div class="feature-row"><span class="feature-mark">02</span><div><strong id="case-truth-label">${record.genre && record.genre !== "horror" ? "事件真相" : "隐藏真相"}</strong><p id="case-truth">${esc(record.truth)}</p></div></div></section>
-      <div id="case-entities">${entitiesMarkup(record.entities)}</div>
+      <div id="case-entities">${entitiesMarkup(record.entities, record.genre)}</div>
       <div id="case-choices">${choicesMarkup(record.keyChoices)}</div>
       <div class="share-bar" id="share-bar" hidden>
         <input class="control" id="share-link" readonly aria-label="分享链接" />
@@ -3891,7 +3933,9 @@ function bindAccount() {
         showError(res.data?.message || "操作失败，请重试");
         return;
       }
-      await afterAuthSuccess(mode === "register" ? `注册成功，欢迎 ${res.data.user.username}。` : `欢迎回来，${res.data.user.username}。`);
+      const moved = Number(res.data.migratedCases || 0);
+      const suffix = moved > 0 ? ` 已同步游客期间的 ${moved} 份副本。` : "";
+      await afterAuthSuccess(mode === "register" ? `注册成功，欢迎 ${res.data.user.username}。${suffix}` : `欢迎回来，${res.data.user.username}。${suffix}`);
     } catch {
       showError("网络异常，请稍后重试");
     } finally {
@@ -4117,6 +4161,7 @@ function bindWorkbench() {
 
 function updatePreview(record) {
   cancelIllustration();
+  if (!document.querySelector("#draft-label") || !document.querySelector("#case-title")) return;
   const isModel = record.source === "model";
   document.querySelector("#draft-label").textContent = isModel
     ? `模型生成 · ${record.id}`
@@ -4152,7 +4197,7 @@ function updatePreview(record) {
 
   // 实体与配图槽位要整块重绘：实体数量随副本变化，图也要重新挂
   const entities = document.querySelector("#case-entities");
-  if (entities) entities.innerHTML = entitiesMarkup(record.entities);
+  if (entities) entities.innerHTML = entitiesMarkup(record.entities, record.genre);
   const art = document.querySelector("#case-art");
   if (art) art.innerHTML = artMarkup(record);
   const endings = document.querySelector("#case-endings");

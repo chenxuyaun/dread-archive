@@ -301,6 +301,17 @@ export function clearCookie() {
   return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
 }
 
+export function clearGuestCookie() {
+  return `${GUEST_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+}
+
+export function readGuestUser(req) {
+  const existing = readCookie(req, GUEST_COOKIE);
+  if (!existing || !/^[a-f0-9]{32}$/.test(existing)) return null;
+  const found = findUserByUsername(`guest_${existing}`);
+  return found ? toActor(found) : null;
+}
+
 export function isSecureRequest(req) {
   const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
   return proto === 'https';
