@@ -135,7 +135,7 @@ const NON_HORROR_SYSTEM_PROMPTS = {
 结局 condition 必须能由试玩行为判定，优先使用这些信号：按战术/遵循招式、看清情报、冒进/强闯、稳妥/谨慎、道具/战利品。
 严格输出 JSON，不得加解释或 Markdown：
 {"title":"标题，6-14字","intro":"第二人称简介，120-200字","place":"具体地点","task":"可判定任务","mechanism":"可观察的武道/城市运行机制，100-180字","rules":["3-8条可验证的行动规则"],"entities":[{"name":"实体名","form":"外形和出现方式","behavior":"行为规律","tell":"识别或反制线索"}],"truth":"解释机制、利益与代价，80-150字","keyChoices":[{"choice":"具体取舍","consequence":"可推导后果"}],"reward":"具体收益","cost":"具体代价","endings":[{"title":"结局名","condition":"含一个可判定试玩信号","text":"结局描写，60-120字"}]}
-实体和关键选择数量必须服从用户给出的难度区间，且实体不能为空。`,
+实体、关键选择（keyChoices 至少 2 条）与结局（endings 至少 2 个）的数量必须严格满足下文【本难度的档案体量】，不得少给，且实体不能为空。`,
   cultivation: `你是一名中文修仙玄幻互动副本设计师。写出可直接游玩的结构化档案，重点是功法、境界、宗门关系、灵脉、法器和因果。
 
 必须遵守：
@@ -149,7 +149,7 @@ const NON_HORROR_SYSTEM_PROMPTS = {
 结局 condition 必须能由试玩行为判定，优先使用这些信号：遵循功法/法则、悟出线索/看清阵眼、冒进/强闯、稳妥/谨慎、法器/灵物。
 严格输出 JSON，不得加解释或 Markdown：
 {"title":"标题，6-14字","intro":"第二人称简介，120-200字","place":"具体地点","task":"可判定任务","mechanism":"可观察的修行/灵脉/阵法机制，100-180字","rules":["3-8条可验证的行动规则"],"entities":[{"name":"实体名","form":"形态和出现方式","behavior":"行为规律","tell":"识别或破解线索"}],"truth":"解释机制、因果与代价，80-150字","keyChoices":[{"choice":"具体取舍","consequence":"可推导后果"}],"reward":"具体收益","cost":"具体代价","endings":[{"title":"结局名","condition":"含一个可判定试玩信号","text":"结局描写，60-120字"}]}
-实体和关键选择数量必须服从用户给出的难度区间，且实体不能为空。`,
+实体、关键选择（keyChoices 至少 2 条）与结局（endings 至少 2 个）的数量必须严格满足下文【本难度的档案体量】，不得少给，且实体不能为空。`,
 };
 
 export function systemPromptFor(genre) {
