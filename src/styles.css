@@ -2448,3 +2448,76 @@ body[data-share-mode="true"] .preview-panel {
   .creator-modal { padding: 14px 12px; max-height: 92vh; }
   .creator-actions .plain-button, .creator-actions .button-secondary { flex: 1 1 auto; }
 }
+
+/* ── 双视角切换（创作者档案 vs 玩家探索防剧透） ── */
+.perspective-switch { display: inline-flex; border: 1px solid rgba(156,92,96,.42); background: rgba(12,10,13,.75); }
+.perspective-btn { border: 0; background: transparent; color: #b7a5a3; padding: 4px 9px; font: 11px var(--serif); cursor: pointer; }
+.perspective-btn.is-active { background: rgba(138,38,44,.82); color: #fff0ed; }
+.player-brief-panel { display: none; margin: 12px 0; padding: 12px 14px; border: 1px solid rgba(176,84,88,.45); background: rgba(24,14,17,.65); }
+.player-brief-note { margin: 4px 0 10px; color: #c4b0ad; font: 12px/1.6 var(--serif); }
+.preview-panel[data-perspective="player"] .player-brief-panel { display: block; }
+.preview-panel[data-perspective="player"] .preview-features,
+.preview-panel[data-perspective="player"] #case-entities,
+.preview-panel[data-perspective="player"] #case-choices,
+.preview-panel[data-perspective="player"] .archive-detail,
+.preview-panel[data-perspective="player"] #case-v2-block,
+.preview-panel[data-perspective="player"] [data-action="edit"],
+.preview-panel[data-perspective="player"] [data-action="creator-studio"] { display: none !important; }
+
+/* ── V2 质量审查报告 & 结构图（地图 / 时间线 / 线索链） ── */
+.v2-tools-block { margin: 10px 0; display: grid; gap: 10px; }
+.v2-tools-bar { display: flex; flex-wrap: wrap; gap: 8px; }
+.v2-loading { margin: 0; color: #9a8a88; font: 11px var(--mono); }
+.audit-card, .v2-card { padding: 12px 14px; border: 1px solid rgba(156,88,92,.42); background: rgba(14,11,14,.86); display: grid; gap: 10px; }
+.audit-head strong { display: block; color: #f4e6e2; font: 500 14px var(--serif); }
+.audit-head small { color: #a79491; font: 11px var(--mono); }
+.audit-checks { display: flex; flex-wrap: wrap; gap: 6px; }
+.audit-pill { padding: 2px 8px; border: 1px solid rgba(140,110,112,.38); font: 11px var(--mono); color: #d6c5c2; background: rgba(22,18,22,.7); }
+.audit-pill.is-ok { border-color: rgba(114,158,108,.5); color: #b7d6b0; }
+.audit-pill.is-warn { border-color: rgba(206,134,76,.6); color: #f0c294; }
+.sim-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.sim-card { padding: 8px 10px; border: 1px solid rgba(140,86,90,.35); background: rgba(20,16,20,.75); }
+.sim-card.is-pass { border-left: 2px solid #7d9f6f; }
+.sim-card.is-fail { border-left: 2px solid #c95858; }
+.sim-card strong { display: block; color: #efe0dc; font: 12px var(--serif); }
+.sim-card p { margin: 3px 0; color: #c7b5b2; font: 11.5px/1.5 var(--serif); }
+.sim-card small { color: #91807e; font: 10px var(--mono); }
+.audit-issues { margin: 0; padding-left: 18px; color: #eab28a; font: 12px/1.6 var(--serif); }
+.audit-pass-note { margin: 0; color: #a6c49e; font: 12px var(--serif); }
+.v2-card h4 { margin: 4px 0 0; color: #e8c2ba; font: 500 13px var(--serif); }
+.v2-map-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.v2-node { padding: 8px 10px; border: 1px solid rgba(140,86,90,.34); background: rgba(18,15,19,.8); }
+.v2-node strong { display: block; color: #f2e4e0; font: 12px var(--serif); }
+.v2-node small { display: block; color: #c99a74; font: 10px var(--mono); margin: 2px 0; }
+.v2-node p { margin: 3px 0; color: #bfb0ae; font: 11px/1.5 var(--serif); }
+.v2-node span { color: #9a8684; font: 10px var(--mono); }
+.v2-timeline { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.v2-timeline li { display: grid; grid-template-columns: 70px auto 1fr; gap: 8px; align-items: baseline; padding: 6px 8px; border-left: 2px solid rgba(176,72,76,.5); background: rgba(18,15,19,.6); font: 11.5px/1.5 var(--serif); color: #cbbab7; }
+.v2-timeline code { color: #d88a84; font: 10px var(--mono); }
+.v2-clues { display: grid; gap: 6px; }
+.v2-clue { display: flex; gap: 8px; padding: 6px 8px; border: 1px solid rgba(140,86,90,.28); background: rgba(18,15,19,.6); font: 11.5px/1.5 var(--serif); color: #d1c1be; }
+.v2-clue code { color: #d88a84; font: 11px var(--mono); }
+.v2-clue small { display: block; color: #9b8886; font: 10.5px var(--mono); }
+
+/* ── 工作台参数锁定条 ── */
+.param-lock-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 8px; }
+.param-lock-label { color: #9a8a88; font: 11px var(--mono); }
+.lock-chip { padding: 2px 8px; border: 1px solid rgba(140,104,106,.38); background: rgba(16,13,16,.65); color: #b7a4a2; font: 11px var(--serif); cursor: pointer; }
+.lock-chip.is-locked { border-color: #d0585e; background: rgba(110,30,36,.72); color: #ffe6e2; }
+
+/* ── 世界观资产库 ── */
+.vault-shell { display: grid; gap: 18px; }
+.vault-group h3 { margin: 0 0 10px; color: #f0dfd9; font: 500 16px var(--serif); display: flex; align-items: center; gap: 8px; }
+.vault-group h3 span { padding: 1px 7px; border: 1px solid rgba(156,92,96,.4); font: 11px var(--mono); color: #cfa29b; }
+.vault-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+.vault-card { padding: 12px 14px; border: 1px solid rgba(150,86,90,.36); background: rgba(16,13,17,.85); display: flex; flex-direction: column; gap: 6px; }
+.vault-card-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.vault-card-top strong { color: #f4e6e2; font: 500 14px var(--serif); }
+.vault-card-top small { color: #c98f88; font: 10px var(--mono); }
+.vault-card p { margin: 0; color: #bfb0ae; font: 12px/1.6 var(--serif); flex: 1; }
+.vault-card-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-top: 6px; border-top: 1px solid rgba(140,86,90,.22); font: 11px var(--mono); color: #8f7e7c; }
+.vault-empty { margin: 0; color: #8f7e7c; font: 12px var(--serif); }
+@media (max-width: 520px) {
+  .sim-grid, .v2-map-grid { grid-template-columns: 1fr; }
+  .v2-timeline li { grid-template-columns: 1fr; gap: 2px; }
+}

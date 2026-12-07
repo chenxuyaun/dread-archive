@@ -22,6 +22,8 @@ import {
 } from '../server/catalog.mjs';
 import { buildUserPrompt, SYSTEM_PROMPT, systemPromptFor } from '../server/prompt.mjs';
 import { extractJson, stripLeadingIndex, findMirroredRules, validateRecord, makeCaseId, salvageRecord, contentWarnings } from '../server/validate.mjs';
+import { auditCaseRecord, deriveCaseStructureV2, extractWorldVault } from '../src/case-auditor.mjs';
+import * as playEngine from '../src/play-engine.mjs';
 
 let pass = 0;
 let fail = 0;
@@ -679,6 +681,39 @@ console.log('== 创作输出（细纲 / TRPG 手卡 / 云章包）==');
   const seriesOutline = buildSeriesCreatorExport('novel-outline', [s1, s2], {});
   check('系列总纲含第 1 卷与第 2 卷', seriesOutline.content.includes('第 1 卷') && seriesOutline.content.includes('第 2 卷'));
 }
+
+console.log('== V2 质量审查、4 角色模拟通关、结构派生与世界观资产库 ==');
+{
+  const report = auditCaseRecord(goodRaw, playEngine);
+  check('质量审查返回 0-100 分与评级', typeof report.score === 'number' && report.score >= 80 && ['S', 'A', 'B', 'C'].includes(report.grade), `${report.grade}/${report.score}`);
+  check('质量审查含 7 项逻辑检查', Array.isArray(report.checks) && report.checks.length === 7, String(report.checks?.length));
+  check('质量审查跑完 4 类模拟玩家', Array.isArray(report.simulations) && report.simulations.length === 4, String(report.simulations?.length));
+  check('模拟玩家至少覆盖 1 个可达结局', report.reachableEndings.length >= 1 && report.totalEndings === 2);
+
+  const weakRec = {
+    ...goodRaw,
+    rules: ['只有一条规则'],
+    entities: [{ name: '空壳', form: '无', behavior: '无', tell: '' }],
+    keyChoices: [],
+    endings: [{ title: '唯一结局', condition: '无', text: '无' }],
+  };
+  const weakReport = auditCaseRecord(weakRec, playEngine);
+  check('残缺副本被质量审查扣分并列出问题', weakReport.score < report.score && weakReport.issues.length >= 3, `${weakReport.score}/${weakReport.issues.length}`);
+
+  const v2 = deriveCaseStructureV2(goodRaw);
+  check('V2 派生 4 个地点节点', Array.isArray(v2.locations) && v2.locations.length === 4);
+  check('V2 派生 5 阶段时间线', Array.isArray(v2.timeline) && v2.timeline.length === 5);
+  check('V2 派生 4 步线索依赖链', Array.isArray(v2.clues) && v2.clues.length === 4);
+
+  const vault = extractWorldVault([
+    { ...goodRaw, genre: 'horror' },
+    { ...goodRaw, title: '钟楼续章', genre: 'horror', reward: '老怀表' },
+    { title: '青崖试炼', genre: 'cultivation', place: '试剑台', mechanism: '剑气共鸣', rules: ['不许背对剑碑'], entities: [{ name: '外门执事', form: '灰袍' }], reward: '古玉' },
+  ]);
+  check('世界观资产库去重地点与实体', vault.places.length === 2 && vault.entities.length === 3, `${vault.places.length}/${vault.entities.length}`);
+  check('世界观资产库收录规则机制与道具遗产', vault.rules.length === 2 && vault.artifacts.length === 3, `${vault.rules.length}/${vault.artifacts.length}`);
+}
+
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 process.exit(fail === 0 ? 0 : 1);
 

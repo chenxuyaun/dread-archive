@@ -790,7 +790,7 @@ async function handleGenerateStream(req, res) {
 
     const user = buildUserPrompt(input);
     const system = systemPromptFor(input.genre);
-    send('stage', { name: 'prompt', label: '组装提示词', detail: `${user.length} 字` });
+    send('stage', { name: 'prompt', label: '01 世界观与提示词构建', detail: `${user.length} 字` });
     log(`系统提示词 ${system.length} 字 / 用户提示词 ${user.length} 字`);
     log(`上游 ${CFG.model} · 温度 ${CFG.temperature} · ${CFG.maxTokens > 0 ? `max_tokens ${CFG.maxTokens}` : '不限制输出长度'}`);
     log('开始调用模型，思考过程会实时滚在这里…');
@@ -812,7 +812,7 @@ async function handleGenerateStream(req, res) {
       let contentChars = 0;
       let up;
       try {
-        send('stage', { name: 'model', label: '调用模型', detail: CFG.model });
+        send('stage', { name: 'model', label: '02 规则·人物·分支推演', detail: CFG.model });
         up = await streamUpstream({
           system,
           user,
@@ -835,7 +835,7 @@ async function handleGenerateStream(req, res) {
         return;
       }
 
-      send('stage', { name: 'parse', label: '解析结构', detail: `思考 ${reasoningChars} 字 / 正文 ${contentChars} 字` });
+      send('stage', { name: 'parse', label: '03 副本结构化解析', detail: `思考 ${reasoningChars} 字 / 正文 ${contentChars} 字` });
       log(`模型返回完毕 · 思考 ${reasoningChars} 字 · 正文 ${contentChars} 字 · ${(up.elapsedMs / 1000).toFixed(1)}s`);
       if (up.fromReasoning) log('正文为空，改从思考内容里提取结构', 'warn');
 
@@ -846,7 +846,7 @@ async function handleGenerateStream(req, res) {
         continue;
       }
 
-      send('stage', { name: 'validate', label: '逐字段校验' });
+      send('stage', { name: 'validate', label: '04 逻辑与可达性校验' });
       let checked = validateRecord(json, input);
       let salvageNotes = null;
 
@@ -880,7 +880,7 @@ async function handleGenerateStream(req, res) {
       }
 
       log(`校验通过 · 规则 ${checked.record.rules.length} 条 · 实体 ${checked.record.entities.length} 个 · 结局 ${checked.record.endings.length} 个`, 'ok');
-      send('stage', { name: 'done', label: '完成', detail: `${((Date.now() - started) / 1000).toFixed(1)}s` });
+      send('stage', { name: 'done', label: '05 文本成稿（配图队列中）', detail: `${((Date.now() - started) / 1000).toFixed(1)}s` });
       log(`总耗时 ${((Date.now() - started) / 1000).toFixed(1)}s · 第 ${attempt} 次尝试通过`, 'ok');
       // 打点：成功、耗时、是否修正/重试
       METRICS.generate.ok += 1;

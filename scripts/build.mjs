@@ -19,10 +19,11 @@ const html = readFileSync(path.join(projectRoot, "index.html"), "utf8")
   .replace('src="/src/app.js"', `src="/app.js?v=${jsHash}"`);
 writeFileSync(path.join(dist, "index.html"), html);
 copyFileSync(path.join(projectRoot, "src/app.js"), path.join(dist, "app.js"));
-// 试玩引擎与创作输出模块是动态 import 的独立模块，必须一起发出去
+// 试玩引擎、质量审查与创作输出模块是动态 import 的独立模块，必须一起发出去
 copyFileSync(path.join(projectRoot, "src/play-engine.mjs"), path.join(dist, "play-engine.mjs"));
 copyFileSync(path.join(projectRoot, "src/play-config.mjs"), path.join(dist, "play-config.mjs"));
 copyFileSync(path.join(projectRoot, "src/creator-export.mjs"), path.join(dist, "creator-export.mjs"));
+copyFileSync(path.join(projectRoot, "src/case-auditor.mjs"), path.join(dist, "case-auditor.mjs"));
 copyFileSync(path.join(projectRoot, "src/styles.css"), path.join(dist, "styles.css"));
 copyFileSync(path.join(projectRoot, "favicon.svg"), path.join(dist, "favicon.svg"));
 cpSync(path.join(projectRoot, "assets"), path.join(dist, "assets"), { recursive: true });

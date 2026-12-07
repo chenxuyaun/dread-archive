@@ -387,7 +387,18 @@ const WELCOME_KEY = "qilu-welcomed";
 const HISTORY_LIMIT = 30;
 
 /** ready=null 未探测 / true 已接入 / false 演示模式 */
-let serviceState = { ready: null, model: "" };
+let serviceState = { ready: null, model: "", imageQueueLength: 0 };
+/** 预览双视角：creator（创作者档案） | player（玩家探索防剧透） */
+let previewPerspective = "creator";
+/** 档案库子视图：cases（副本档案库） | vault（世界观资产库） */
+let casebookTab = "cases";
+/** 工作台参数锁：随机时保留已锁定的维度/风格/类型 */
+const lockedParams = new Set();
+let caseAuditorMod = null;
+async function ensureCaseAuditor() {
+  if (!caseAuditorMod) caseAuditorMod = await import("/case-auditor.mjs");
+  return caseAuditorMod;
+}
 let inflight = null;
 // 用户可能切到别的页面等结果；记住"上一次在后台生成完的标题"
 let lastFinishedTitle = "";
@@ -796,7 +807,20 @@ async function saveEdit() {
     closeEditSheet();
     updatePreview(currentRecord);
     syncCloudCases().catch(() => {});
-    showToast("已保存修改。");
+    try {
+      const [auditor, engine] = await Promise.all([
+        ensureCaseAuditor(),
+        playEngine ? Promise.resolve(playEngine) : import("/play-engine.mjs").then((m) => (playEngine = m)),
+      ]);
+      const report = auditor.auditCaseRecord(currentRecord, engine);
+      showToast(
+        report.issues.length
+          ? `已保存修改（质量 ${report.score} 分 · 提醒：${report.issues[0]}）`
+          : `已保存修改 · 联动检查通过（质量 ${report.grade} / ${report.score} 分）。`
+      );
+    } catch {
+      showToast("已保存修改。");
+    }
   } catch {
     if (error) {
       error.textContent = "网络异常，未保存";
@@ -2547,6 +2571,7 @@ async function probeService() {
       model: data.model || "",
       dailyUsed: Number(data.dailyUsed) || 0,
       dailyCap: Number(data.dailyCap) || 0,
+      imageQueueLength: Number(data.imageQueueLength) || 0,
     };
   } catch {
     serviceState = { ready: false, model: "", dailyUsed: 0, dailyCap: 0 };
@@ -2576,32 +2601,62 @@ function reflectQuota() {
 }
 
 /** 把服务状态写进侧栏与表单脚注，避免"看起来能生成其实不能" */
+function resolveServicePhase() {
+  if (inflight) return "generating";
+  if (serviceState.ready === null) return "checking";
+  if (serviceState.ready === false) return "demo";
+  if (serviceState.imageQueueLength > 0) return "busy";
+  return "connected";
+}
+
 function reflectServiceState() {
+  const phase = resolveServicePhase();
+  const badgeText = {
+    checking: "检测服务中",
+    generating: "正在构建世界",
+    busy: "AI 服务排队中",
+    connected: "AI 服务已连接",
+    demo: "演示模式",
+  }[phase];
   const badge = document.querySelector(".model-live");
   if (badge) {
-    badge.innerHTML = serviceState.ready ? "<i></i> 已接入模型" : "<i></i> 静态演示";
-    badge.classList.toggle("is-live", Boolean(serviceState.ready));
+    badge.innerHTML = `<i></i> ${badgeText}`;
+    badge.classList.toggle("is-live", phase === "connected" || phase === "generating" || phase === "busy");
   }
-  // 额度那块由 reflectQuota() 独占，别在这里覆盖它
   reflectQuota();
+
   const footnote = document.querySelector(".form-footnote");
   if (footnote) {
-    footnote.innerHTML = serviceState.ready
-      ? `${icon("pulse")}已接入模型 · 生成需要 1-3 分钟`
-      : `${icon("lock")}演示模式 · 当前使用预设样例`;
+    footnote.innerHTML =
+      phase === "demo"
+        ? `${icon("lock")}演示模式 · 当前使用预设样例`
+        : phase === "checking"
+          ? `${icon("pulse")}正在连接 AI 服务…`
+          : phase === "generating"
+            ? `${icon("pulse")}正在构建副本世界（6 阶段流水线）`
+            : `${icon("pulse")}AI 服务已连接 · 生成约 1-3 分钟`;
   }
-  const banner = document.querySelector("#demo-banner");
-  if (banner) banner.hidden = Boolean(serviceState.ready);
 
-  // 页脚原来写死「静态界面演示」，接入模型后那句话就变成假话，这里按真实状态改写
+  // 严格互斥：仅在明确处于 demo 模式时写入并展示演示提示，避免与「已连接」文案矛盾
+  const banner = document.querySelector("#demo-banner");
+  if (banner) {
+    if (phase === "demo") {
+      banner.hidden = false;
+      banner.innerHTML = `${icon("lock")}演示模式：当前使用预设样例，不会调用模型。`;
+    } else {
+      banner.hidden = true;
+      banner.innerHTML = "";
+    }
+  }
+
   const footerMode = document.querySelector("#footer-mode");
   if (footerMode) {
     footerMode.textContent =
-      serviceState.ready === null
+      phase === "checking"
         ? "正在检测生成服务"
-        : serviceState.ready
-          ? `已接入模型${serviceState.model ? ` · ${serviceState.model}` : ""}`
-          : "静态界面演示 · 未接入模型";
+        : phase === "demo"
+          ? "演示模式 · 预设样例"
+          : `AI 服务已连接 · ${serviceState.model || "服务端代理"}`;
   }
 }
 
@@ -3476,9 +3531,14 @@ function previewMarkup(record = currentRecord, options = {}) {
   const share = Boolean(options.share);
   const saved = !share && isSaved(record.id);
   const art = share ? shareArtMarkup(options.art || [], record) : artMarkup(record);
-  return `<article class="preview-panel${share ? " is-shared" : ""}" id="case-preview">
+  const perspective = share ? "player" : previewPerspective;
+  return `<article class="preview-panel${share ? " is-shared" : ""}" id="case-preview" data-perspective="${perspective}">
     <div class="preview-toolbar">
       <div class="preview-toolbar-label"><strong>${share ? "共享副本" : "副本预览"}</strong><span class="mini-divider"></span><span id="draft-label">${share ? `由 ${esc(options.ownerName || "匿名")} 分享` : `当前样例 · ${esc(record.id)}`}</span></div>
+      <div class="perspective-switch" role="group" aria-label="切换视角">
+        <button class="perspective-btn ${perspective === "player" ? "is-active" : ""}" type="button" data-set-perspective="player" title="隐藏真相与弱点，仅看玩家可观察信息">玩家探索</button>
+        <button class="perspective-btn ${perspective === "creator" ? "is-active" : ""}" type="button" data-set-perspective="creator" title="查看完整机制、真相、实体破绽与质量审查">创作者档案</button>
+      </div>
       ${share ? `<a class="preview-refresh" href="/">${icon("seed")}我也要做一个</a>` : `<button class="preview-refresh" type="button" data-action="next-case">${icon("refresh")}换一批</button>`}
     </div>
     ${share ? "" : `<div class="content-warnings" id="content-warnings" hidden></div>`}
@@ -3492,14 +3552,27 @@ function previewMarkup(record = currentRecord, options = {}) {
       <button class="status-action quiet" type="button" data-action="cancel-generate" hidden>取消</button>
     </div>`
     }
-    <p class="demo-banner" id="demo-banner" ${share ? "hidden" : serviceState.ready ? "hidden" : ""}>${icon("lock")}演示模式：服务端未接入模型，生成会回退到预设样例，不会调用任何模型。</p>
+    <p class="demo-banner" id="demo-banner" ${share || serviceState.ready !== false ? "hidden" : ""}>${share || serviceState.ready !== false ? "" : `${icon("lock")}演示模式：当前使用预设样例，不会调用模型。`}</p>
     <div class="case-cover" id="case-cover"><img id="case-image" src="${esc(coverImageOf(record, options.art || [], share))}" alt="${esc(record.place)}场景" /><div class="cover-vignette"></div><div class="cover-caption"><div><p id="case-place">${esc(record.place)} / ${esc(record.label)}</p><h2 id="case-title">${esc(record.title)}</h2></div><span class="archive-stamp" id="case-stamp">${genreProfiles[record.genre]?.name === "都市高武" ? "武道" : genreProfiles[record.genre]?.name === "修仙玄幻" ? "修行" : "异闻"}<br />存档</span></div></div>
     <div class="preview-body">
       <div class="case-meta-row"><div class="case-tags"><span class="tag wine" id="case-genre">${esc(genreProfiles[record.genre]?.name || "恐怖怪谈")}</span><span class="tag wine" id="case-type">${esc(record.type)}</span><span class="tag" id="case-size">${esc(record.size)}</span><span class="tag" id="case-level">${esc(difficultyDisplayLabel(record))}</span><span class="tag" id="case-style">${esc(record.style)}</span><span class="tag dimension" id="case-dimension">${esc(record.dimension || "现实层")}</span></div><span class="case-id" id="case-id">${esc(record.id)} / REV.01</span></div>
       <p class="preview-task"><span>进入目标</span><strong id="case-task">${esc(record.task)}</strong></p>
       <p class="preview-story" id="case-intro">${esc(record.intro)}</p>
       <div id="case-art">${art}</div>
-      ${share ? "" : `<div class="preview-collection" id="case-collection" hidden></div>
+      <section class="player-brief-panel" id="player-brief-panel" aria-label="玩家探索入场须知">
+        <div class="features-heading"><h3>玩家探索视图 · 公开入场须知</h3><small>SPOILER-FREE</small></div>
+        <p class="player-brief-note">已自动隐藏事件真相、底层机制、实体破绽与结局剧透。点击下方「试玩」即可开始推理探索。</p>
+        <ol class="rule-list" id="player-rule-list">${(record.rules || []).map((rule, index) => `<li><span class="rule-index">0${index + 1}</span><span class="rule-text">${esc(rule)}</span><span class="rule-marker">●</span></li>`).join("")}</ol>
+      </section>
+      ${share ? "" : `<section class="v2-tools-block" id="case-v2-block">
+        <div class="v2-tools-bar">
+          <button class="plain-button" type="button" data-action="run-audit">${icon("pulse")}质量审查 & 4 角色模拟通关</button>
+          <button class="plain-button" type="button" data-action="toggle-v2">${icon("layers")}V2 结构图（地图 / 时间线 / 线索链）</button>
+        </div>
+        <div id="case-audit-output" hidden></div>
+        <div id="case-v2-output" hidden></div>
+      </section>
+      <div class="preview-collection" id="case-collection" hidden></div>
       <div class="series-chain" id="series-chain" hidden></div>`}
       <section class="preview-features"><div class="features-heading"><h3>副本特色</h3><small>CASE SIGNALS</small></div><div class="feature-row"><span class="feature-mark">01</span><div><strong id="case-source">${record.genre && record.genre !== "horror" ? "题材核心" : "异常机制"} · ${esc(record.fear)}</strong><p id="case-mechanism">${esc(record.mechanism)}</p></div></div><div class="feature-row"><span class="feature-mark">02</span><div><strong id="case-truth-label">${record.genre && record.genre !== "horror" ? "事件真相" : "隐藏真相"}</strong><p id="case-truth">${esc(record.truth)}</p></div></div></section>
       <div id="case-entities">${entitiesMarkup(record.entities, record.genre)}</div>
@@ -3548,6 +3621,12 @@ function workbenchView() {
       <div class="series-banner" id="series-banner" hidden></div>
       <div class="panel-heading"><div><h2>生成新副本</h2><p>先选题材，再设定世界维度、挑战强度与行动目标。</p></div><span class="step-number">CREATE / 01</span></div>
       <div class="prompt-row"><input class="control" id="description-input" maxlength="220" placeholder="补充设定灵感（如：废弃医院、武道学院、上古洞府）" /><button class="random-button" type="button" data-action="random">${icon("dice")}随机</button></div>
+      <div class="param-lock-row" role="group" aria-label="锁定参数">
+        <span class="param-lock-label">随机时保留：</span>
+        <button class="lock-chip ${lockedParams.has("dimension") ? "is-locked" : ""}" type="button" data-lock-param="dimension" aria-pressed="${lockedParams.has("dimension")}">${lockedParams.has("dimension") ? "已锁维度" : "锁维度"}</button>
+        <button class="lock-chip ${lockedParams.has("style") ? "is-locked" : ""}" type="button" data-lock-param="style" aria-pressed="${lockedParams.has("style")}">${lockedParams.has("style") ? "已锁风格" : "锁风格"}</button>
+        <button class="lock-chip ${lockedParams.has("type") ? "is-locked" : ""}" type="button" data-lock-param="type" aria-pressed="${lockedParams.has("type")}">${lockedParams.has("type") ? "已锁类型" : "锁类型"}</button>
+      </div>
       ${genreCardMarkup(currentSettings.genre)}
       <div class="dimension-setting"><div class="dimension-setting-copy"><label class="field-label" for="dimension-select">世界维度</label><small class="dimension-note" id="dimension-description">${esc(dimensionDescriptions[currentSettings.dimension] || "这处世界层级会改变空间规律、线索形式与离开方式。")}</small></div><div class="select-wrap"><select class="select-control" id="dimension-select" data-group="dimension">${dimensions.map((dimension) => `<option ${dimension === currentSettings.dimension ? "selected" : ""}>${esc(dimension)}</option>`).join("")}</select></div></div>
       <details class="advanced-options"><summary>${icon("pulse")}高级选项（可选）</summary>
@@ -3626,13 +3705,17 @@ function casebookView() {
 
   return `${heading("COLLECTION · 02", "副本档案库", isLoggedIn() ? "云端副本按账号隔离保存；本机的收藏与历史仍留在浏览器里。" : "每一次调查都留下痕迹。收藏与生成历史保存在当前浏览器内，换设备或清缓存后不会同步。", side)}
     <p class="library-notice">${icon("lock")}${notice}${isLoggedIn() ? "" : `　<a class="inline-link" href="#account" data-nav="account">去登录</a>`}</p>
-    <div class="library-filters" role="group" aria-label="按题材筛选">
+    <div class="library-filters" role="group" aria-label="视图与题材筛选">
+      <button class="choice-chip ${casebookTab === "cases" ? "is-active" : ""}" type="button" data-casebook-tab="cases">副本档案库 (${rows.length})</button>
+      <button class="choice-chip ${casebookTab === "vault" ? "is-active" : ""}" type="button" data-casebook-tab="vault">世界观资产库（跨副本继承）</button>
+      ${casebookTab === "cases" ? `<span class="mini-divider"></span>
       <button class="choice-chip is-active" type="button" data-filter-genre="all" aria-pressed="true">全部题材</button>
       <button class="choice-chip" type="button" data-filter-genre="horror" aria-pressed="false">恐怖怪谈</button>
       <button class="choice-chip" type="button" data-filter-genre="urban_martial" aria-pressed="false">都市高武</button>
-      <button class="choice-chip" type="button" data-filter-genre="cultivation" aria-pressed="false">修仙玄幻</button>
+      <button class="choice-chip" type="button" data-filter-genre="cultivation" aria-pressed="false">修仙玄幻</button>` : ""}
     </div>
-    <div class="case-grid" id="case-grid">${rows
+    ${casebookTab === "vault" ? `<section class="vault-shell" id="world-vault-host"><p class="playbook-loading">正在整理世界观资产…</p></section>` : ""}
+    <div class="case-grid" id="case-grid" ${casebookTab === "vault" ? "hidden" : ""}>${rows
       .map(
         ({ record, kind, caseKey }) =>
           `<article class="library-card" data-kind="${kind}" data-genre="${esc(record.genre || "horror")}" data-case-key="${esc(caseKey || "")}" data-search="${esc([record.title, record.place, record.dimension, record.fear, record.mechanism, record.task, genreProfiles[record.genre]?.name || "恐怖怪谈"].join(" ").toLowerCase())}"><div class="library-image"><img src="${esc(record.sceneUrl || record.image)}" alt="${esc(record.place)}场景" loading="lazy" /><span class="tag ${kind === "preset" ? "" : "wine"}">${esc(genreProfiles[record.genre]?.name || "恐怖怪谈")} · ${esc(record.place)} · ${kindLabel[kind]}</span></div><div class="library-content"><small class="case-id">${esc(record.id)} / RECORD</small><h2>${esc(record.title)}</h2><p>${esc(record.intro)}</p><div class="library-card-foot"><small>${kindNote[kind]} · ${esc(difficultyDisplayLabel(record))}</small><span class="library-actions"><button class="small-link play-quick" type="button" data-quick-play="${esc(record.id)}">试玩</button><button class="small-link" type="button" data-open="${esc(record.id)}">打开档案</button>${kind === "cloud" ? `<button class="small-link danger" type="button" data-delete-case="${esc(caseKey)}">删除</button>` : ""}</span></div></div></article>`
@@ -4108,12 +4191,30 @@ function bindWorkbench() {
     });
   });
   form.querySelectorAll('[data-action="random"]').forEach((button) => button.addEventListener("click", () => {
+    const profile = genreProfiles[currentSettings.genre] || genreProfiles.horror;
+    const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
     const prompts = currentSettings.genre === "urban_martial"
       ? ["雨夜武馆", "异兽封锁区", "城市武道联赛", "失控训练阵列", "地下灵能交易"]
       : currentSettings.genre === "cultivation"
         ? ["灵脉枯竭的宗门", "无人认领的本命法器", "上古洞府阵眼", "师门因果委托", "云海试剑台"]
         : ["废弃医院", "无尽列车", "献祭仪式", "无人值守的校园", "月圆之夜的旧村"];
-    document.querySelector("#description-input").value = prompts[Math.floor(Math.random() * prompts.length)];
+    document.querySelector("#description-input").value = pick(prompts);
+    if (!lockedParams.has("dimension") && profile.dimensions?.length) {
+      currentSettings.dimension = pick(profile.dimensions);
+      const sel = document.querySelector("#dimension-select");
+      if (sel) sel.value = currentSettings.dimension;
+    }
+    if (!lockedParams.has("style") && profile.styles?.length) {
+      currentSettings.style = pick(profile.styles);
+      const sel = document.querySelector("#quick-style");
+      if (sel) sel.value = currentSettings.style;
+    }
+    if (!lockedParams.has("type") && profile.types?.length) {
+      currentSettings.type = [pick(profile.types)];
+      const sel = document.querySelector("#quick-type");
+      if (sel) sel.value = currentSettings.type[0];
+    }
+    showToast(lockedParams.size ? "已随机未锁定参数，保留已锁设定。" : "已随机一套灵感与参数。");
   }));
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -4240,9 +4341,16 @@ function updatePreview(record) {
   document.querySelector("#case-truth").textContent = record.truth;
   document.querySelector("#case-reward").textContent = record.reward;
   document.querySelector("#case-cost").textContent = record.cost;
-  document.querySelector("#rule-list").innerHTML = record.rules
+  const ruleHtml = record.rules
     .map((rule, index) => `<li><span class="rule-index">0${index + 1}</span><span class="rule-text">${esc(rule)}</span><span class="rule-marker">●</span></li>`)
     .join("");
+  document.querySelector("#rule-list").innerHTML = ruleHtml;
+  const playerRules = document.querySelector("#player-rule-list");
+  if (playerRules) playerRules.innerHTML = ruleHtml;
+  const auditOut = document.querySelector("#case-audit-output");
+  if (auditOut) { auditOut.hidden = true; auditOut.innerHTML = ""; }
+  const v2Out = document.querySelector("#case-v2-output");
+  if (v2Out) { v2Out.hidden = true; v2Out.innerHTML = ""; }
 
   // 关键选择与结局是本次新增的两个区块，生成结果一定有；预设样例也补齐了
   const choices = document.querySelector("#case-choices");
@@ -4802,6 +4910,37 @@ function bindCasebook() {
       }
     })
   );
+  document.querySelectorAll("[data-casebook-tab]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      casebookTab = btn.dataset.casebookTab || "cases";
+      renderView("cases");
+    })
+  );
+  if (casebookTab === "vault") {
+    ensureCaseAuditor()
+      .then((mod) => {
+        const host = document.querySelector("#world-vault-host");
+        if (!host) return;
+        const vault = mod.extractWorldVault(libraryRecords());
+        const gName = (g) => genreProfiles[g]?.name || "恐怖怪谈";
+        const section = (title, items, kind) => `<div class="vault-group"><h3>${title} <span>${items.length}</span></h3><div class="vault-grid">${
+          items.length
+            ? items
+                .slice(0, 12)
+                .map(
+                  (it) => `<article class="vault-card"><div class="vault-card-top"><strong>${esc(it.name)}</strong><small>${esc(gName(it.genre))}</small></div><p>${esc(it.note || it.form || it.mechanism || it.cost || "")}</p><div class="vault-card-foot"><span>出自《${esc(it.fromTitle)}》</span><button class="small-link use-mechanism" type="button" data-inherit-kind="${kind}" data-inherit-name="${esc(it.name)}" data-inherit-genre="${esc(it.genre)}" data-inherit-from="${esc(it.fromTitle)}">继承到新副本 →</button></div></article>`
+                )
+                .join("")
+            : `<p class="vault-empty">暂无记录，生成副本后会自动沉淀到这里。</p>`
+        }</div></div>`;
+        host.innerHTML =
+          section("地点与场景库", vault.places, "place") +
+          section("角色与实体库", vault.entities, "entity") +
+          section("核心规则机制库", vault.rules, "rule") +
+          section("遗产与道具库", vault.artifacts, "artifact");
+      })
+      .catch(() => {});
+  }
   const search = document.querySelector("#case-search");
   let activeGenre = "all";
   const applyCaseFilters = () => {
@@ -4965,6 +5104,109 @@ root.addEventListener("click", (event) => {
   if (studio) {
     event.preventDefault();
     openCreatorStudio();
+    return;
+  }
+  const perspBtn = event.target.closest("[data-set-perspective]");
+  if (perspBtn) {
+    event.preventDefault();
+    previewPerspective = perspBtn.dataset.setPerspective || "creator";
+    const panel = document.querySelector("#case-preview");
+    if (panel) panel.dataset.perspective = previewPerspective;
+    document.querySelectorAll("[data-set-perspective]").forEach((b) =>
+      b.classList.toggle("is-active", b.dataset.setPerspective === previewPerspective)
+    );
+    showToast(previewPerspective === "player" ? "已切至玩家探索视角（隐藏真相与剧透）。" : "已切至创作者档案视角（显示完整设定）。");
+    return;
+  }
+  const lockBtn = event.target.closest("[data-lock-param]");
+  if (lockBtn) {
+    event.preventDefault();
+    const key = lockBtn.dataset.lockParam;
+    const labels = { dimension: "维度", style: "风格", type: "类型" };
+    if (lockedParams.has(key)) lockedParams.delete(key);
+    else lockedParams.add(key);
+    const on = lockedParams.has(key);
+    lockBtn.classList.toggle("is-locked", on);
+    lockBtn.setAttribute("aria-pressed", String(on));
+    lockBtn.textContent = on ? `已锁${labels[key]}` : `锁${labels[key]}`;
+    return;
+  }
+  const inheritBtn = event.target.closest("[data-inherit-kind]");
+  if (inheritBtn) {
+    event.preventDefault();
+    const kind = inheritBtn.dataset.inheritKind;
+    const name = inheritBtn.dataset.inheritName || "";
+    const genre = inheritBtn.dataset.inheritGenre || "horror";
+    const from = inheritBtn.dataset.inheritFrom || "";
+    const profile = genreProfiles[genre] || genreProfiles.horror;
+    currentCaseKey = null;
+    currentSettings = {
+      ...currentSettings,
+      genre,
+      dimension: profile.defaultDimension,
+      style: profile.styles[0],
+      type: [profile.types[0]],
+      place: kind === "place" ? name : profile.places[0],
+      fear: kind === "rule" ? name : profile.fears[0],
+    };
+    renderView("workbench");
+    const desc = document.querySelector("#description-input");
+    if (desc) desc.value = `【世界观继承】承接《${from}》的${kind === "entity" ? "角色/实体" : kind === "place" ? "地点" : kind === "artifact" ? "遗产道具" : "机制"}「${name}」`;
+    showToast(`已继承「${name}」到新副本工作台。`);
+    return;
+  }
+  const auditBtn = event.target.closest('[data-action="run-audit"]');
+  if (auditBtn) {
+    event.preventDefault();
+    const out = document.querySelector("#case-audit-output");
+    if (!out || !currentRecord) return;
+    out.hidden = false;
+    out.innerHTML = `<p class="v2-loading">正在运行 6 维逻辑审查与 4 类模拟玩家通关测试…</p>`;
+    Promise.all([
+      ensureCaseAuditor(),
+      playEngine ? Promise.resolve(playEngine) : import("/play-engine.mjs").then((m) => (playEngine = m)),
+    ])
+      .then(([auditor, engine]) => {
+        const rep = auditor.auditCaseRecord(currentRecord, engine);
+        out.innerHTML = `<div class="audit-card">
+          <div class="audit-head">
+            <div><strong>质量审查报告 · 评级 ${esc(rep.grade)}（${rep.score} / 100）</strong><small>4 类模拟玩家覆盖 ${rep.reachableEndings.length} / ${rep.totalEndings} 个结局</small></div>
+          </div>
+          <div class="audit-checks">${rep.checks.map((c) => `<span class="audit-pill ${c.ok ? "is-ok" : "is-warn"}">${c.ok ? "✓" : "!"} ${esc(c.label)} · ${esc(c.detail)}</span>`).join("")}</div>
+          <div class="sim-grid">${rep.simulations.map((s) => `<div class="sim-card ${s.survived ? "is-pass" : "is-fail"}"><strong>${esc(s.label)}</strong><p>${esc(s.endingTitle)}（${s.turns} 回合）</p><small>线索 ${s.clue} · 状态 ${s.sanity}</small></div>`).join("")}</div>
+          ${rep.issues.length ? `<ul class="audit-issues">${rep.issues.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>` : `<p class="audit-pass-note">全部逻辑检查与模拟通关验证通过，未发现明显死局或规则冲突。</p>`}
+        </div>`;
+      })
+      .catch(() => {
+        out.innerHTML = `<p class="v2-loading">审查模块加载失败，请刷新重试。</p>`;
+      });
+    return;
+  }
+  const v2Btn = event.target.closest('[data-action="toggle-v2"]');
+  if (v2Btn) {
+    event.preventDefault();
+    const out = document.querySelector("#case-v2-output");
+    if (!out || !currentRecord) return;
+    if (!out.hidden && out.innerHTML) {
+      out.hidden = true;
+      return;
+    }
+    out.hidden = false;
+    ensureCaseAuditor()
+      .then((auditor) => {
+        const v2 = auditor.deriveCaseStructureV2(currentRecord);
+        out.innerHTML = `<div class="v2-card">
+          <h4>A. 副本地图与通行路线</h4>
+          <div class="v2-map-grid">${v2.locations.map((loc) => `<div class="v2-node"><strong>${esc(loc.name)}</strong><small>通行：${esc(loc.access)}</small><p>${esc(loc.note)}</p>${loc.links?.length ? `<span>→ ${esc(loc.links.join(" / "))}</span>` : ""}</div>`).join("")}</div>
+          <h4>B. 事件时间线</h4>
+          <ol class="v2-timeline">${v2.timeline.map((t) => `<li><code>${esc(t.phase)}</code><strong>${esc(t.title)}</strong><span>${esc(t.event)}</span></li>`).join("")}</ol>
+          <h4>C. 线索依赖链</h4>
+          <div class="v2-clues">${v2.clues.map((c) => `<div class="v2-clue"><code>${esc(c.step)}</code><div><strong>${esc(c.source)}</strong> → ${esc(c.find)}<small>推导出：${esc(c.leadsTo)}</small></div></div>`).join("")}</div>
+        </div>`;
+      })
+      .catch(() => {
+        out.innerHTML = `<p class="v2-loading">V2 结构模块加载失败。</p>`;
+      });
     return;
   }
   const useIndex = event.target.closest("[data-use-index]");
