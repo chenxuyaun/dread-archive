@@ -181,9 +181,11 @@ export function contentWarnings(record) {
   const rules = Array.isArray(record?.rules) ? record.rules : [];
   const endings = Array.isArray(record?.endings) ? record.endings : [];
 
-  // 套话检查：命中两条以上才提示，只中一条太常见，报了反而像噪音
+  // 套话检查：提示词里已经禁了这些词，所以**一个都要报**。
+  // 之前定的是"命中 2 个以上才报"，结果真实生成里只出现一个"忽明忽暗"时被漏掉，
+  // 阈值是凑出来的噪音控制，不是判定标准。
   const cliches = clichesIn(record);
-  if (cliches.length >= 2) {
+  if (cliches.length >= 1) {
     warnings.push({
       field: 'text',
       kind: 'cliche',

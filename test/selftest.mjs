@@ -194,7 +194,7 @@ const goodRaw = {
     '报时机关是老钟匠留下的，他每天靠它确认晚归的人有没有安全离开。' +
     '十三分钟的重置并不是困住人，而是把走错的路退回上一步——代价是你会忘掉这段时间里做过的事。',
   entities: [
-    { name: '值夜人', form: '穿旧制服，帽檐下没有五官，只在整点出现', behavior: '沿环形楼梯巡视，遇人即停', tell: '影子比身体慢半拍' },
+    { name: '值夜人', form: '穿旧制服，帽檐压得很低看不清脸，只在整点出现', behavior: '沿环形楼梯巡视，遇人即停', tell: '影子比身体慢半拍' },
     { name: '刻字者', form: '无实体，只以刻痕出现', behavior: '每过一轮多刻一行，内容互相矛盾', tell: '最新一行笔迹最用力' },
   ],
   keyChoices: [
@@ -571,6 +571,17 @@ console.log('== 套话检测 ==');
   const ws = contentWarnings(noisy);
   check('套话会进内容自检', ws.some((w) => w.kind === 'cliche'), JSON.stringify(ws.map((w) => w.kind)));
   check('套话警告说清是哪些词', ws.find((w) => w.kind === 'cliche')?.message.includes('忽明忽暗'), String(ws.find((w) => w.kind === 'cliche')?.message));
+
+  // 阈值改回"一个就报"：提示词禁了这些词，命中一个也是违反
+  const single = {
+    intro: '走廊里灯光忽明忽暗。',
+    mechanism: '每到整点，墙上的钟慢三秒。',
+    truth: '钟是老钟匠留下的。',
+    rules: ['照做规矩 a', '看清线索 b'],
+    entities: [{ name: 'e', form: 'f', behavior: 'b', tell: 't' }],
+    endings: [{ title: '好', condition: '照做规矩后离开', text: '你推开门。' }],
+  };
+  check('只中一个套话也提示', contentWarnings(single).some((w) => w.kind === 'cliche'), JSON.stringify(contentWarnings(single).map((w) => w.kind)));
 }
 console.log('== 提示词里的写作约束 ==');
 {

@@ -50,7 +50,7 @@ const record = {
     { choice: '钟响时留在原地还是继续下楼', consequence: '原地会重置这一层' },
   ],
   entities: [
-    { name: '值夜人', form: '穿旧制服，帽檐下没有五官', behavior: '沿环形楼梯巡视', tell: '影子比身体慢半拍' },
+    { name: '值夜人', form: '穿旧制服，帽檐压得很低看不清脸', behavior: '沿环形楼梯巡视', tell: '影子比身体慢半拍' },
     { name: '刻字者', form: '无实体，只以刻痕出现', behavior: '每轮多刻一行', tell: '最新一行笔迹最用力' },
   ],
   endings: [
