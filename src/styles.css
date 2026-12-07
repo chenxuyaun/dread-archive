@@ -2521,3 +2521,46 @@ body[data-share-mode="true"] .preview-panel {
   .sim-grid, .v2-map-grid { grid-template-columns: 1fr; }
   .v2-timeline li { grid-template-columns: 1fr; gap: 2px; }
 }
+
+/* ── V2.5 AI 独立审查 Agent ── */
+.audit-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.ai-review-box { margin-top: 8px; padding: 10px 12px; border: 1px solid rgba(196,104,98,.48); background: rgba(20,12,16,.88); display: grid; gap: 10px; }
+.ai-review-top strong { display: block; color: #f6dfda; font: 500 13px var(--serif); }
+.ai-review-top p { margin: 4px 0 0; color: #d3bebb; font: 12px/1.6 var(--serif); }
+.ai-dim-list { display: grid; gap: 6px; }
+.ai-dim-row { display: grid; grid-template-columns: 76px 110px 30px 1fr; gap: 8px; align-items: center; font: 11px var(--serif); color: #d4c3c0; }
+.ai-dim-bar { height: 6px; background: rgba(120,86,88,.28); overflow: hidden; }
+.ai-dim-bar i { display: block; height: 100%; background: linear-gradient(90deg, #a63d42, #e09674); }
+.ai-dim-row code { color: #e8b39a; font: 10.5px var(--mono); text-align: right; }
+.ai-dim-row small { color: #a79694; font: 11px var(--serif); }
+.ai-review-sec h5 { margin: 0 0 4px; color: #e7b5ac; font: 500 12px var(--serif); }
+.ai-review-sec ul { margin: 0; padding-left: 16px; color: #cab8b5; font: 11.5px/1.6 var(--serif); }
+
+/* ── V2.5 局部模块 AI 重生成 ── */
+.regen-sections { display: flex; flex-wrap: wrap; gap: 6px; }
+.regen-input-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.regen-input-row .control { flex: 1; min-width: 220px; }
+
+/* ── V2.5 可视化 SVG 节点图编辑器 ── */
+.v2-editor-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.v2-editor-head strong { color: #f4e6e2; font: 500 13.5px var(--serif); }
+.v2-editor-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.v2-svg-wrap { overflow-x: auto; border: 1px solid rgba(150,86,90,.35); background: rgba(10,8,12,.92); padding: 6px; }
+.v2-svg-graph { width: 100%; min-width: 380px; height: auto; display: block; }
+.v2-edge { stroke: rgba(185,109,104,.75); stroke-width: 1.5; }
+.v2-svg-node { cursor: pointer; }
+.v2-svg-node rect { fill: rgba(24,18,22,.96); stroke: rgba(154,96,98,.55); stroke-width: 1.2; transition: stroke .15s, fill .15s; }
+.v2-svg-node:hover rect { stroke: #e08b82; }
+.v2-svg-node.is-selected rect { fill: rgba(74,24,29,.92); stroke: #f08a7e; stroke-width: 1.8; }
+.v2-svg-title { fill: #f3e4e0; font: 12px var(--serif); }
+.v2-svg-sub { fill: #c69a88; font: 10px var(--mono); }
+.v2-loc-inspector { padding: 10px; border: 1px solid rgba(146,86,90,.32); background: rgba(18,14,18,.78); display: grid; gap: 8px; }
+.v2-loc-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.v2-loc-fields label { display: grid; gap: 3px; }
+.v2-loc-fields span { color: #a79492; font: 10.5px var(--mono); }
+.v2-subhead { display: flex; justify-content: space-between; align-items: center; margin-top: 4px; }
+.v2-edit-list { display: grid; gap: 6px; }
+.v2-edit-row { display: grid; grid-template-columns: 92px 140px 1fr; gap: 6px; }
+@media (max-width: 600px) {
+  .v2-loc-fields, .v2-edit-row, .ai-dim-row { grid-template-columns: 1fr; }
+}

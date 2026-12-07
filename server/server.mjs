@@ -40,9 +40,11 @@ import {
   genreBrief,
   difficultyForGenre,
 } from './catalog.mjs';
-import { systemPromptFor, buildUserPrompt } from './prompt.mjs';
+import { systemPromptFor, buildUserPrompt, buildSectionRegeneratePrompt, buildAiReviewPrompt, REGENERATE_SECTIONS } from './prompt.mjs';
 import { beijingDayKey, beijingMinuteOfDay } from './daykey.mjs';
-import { extractJson, validateRecord, describeFailure, salvageRecord, contentWarnings } from './validate.mjs';
+import { extractJson, validateRecord, describeFailure, salvageRecord, contentWarnings, normalizeLocations, normalizeTimeline, normalizeClues } from './validate.mjs';
+import { auditCaseRecord } from '../src/case-auditor.mjs';
+import * as playEngine from '../src/play-engine.mjs';
 import { openDb, uuid, listCases, insertCase, findCaseForUser, updateCaseForUser, deleteCaseForUser, upsertImage, listImages, findImage, listPendingImages, findUserById, findUserByUsername, findUserByLinuxdoSub, createUser, touchLogin, bindLinuxdo, saveOauthState, takeOauthState, purgeGuestAccounts, adoptGuestData, takeDailyUsage, readDailyUsage, purgeUsageBefore, insertPlay, listPlays, playStats, casePopularity, unlockedEndings, listPlaysByDay, dailyStats, bestPlayForCase, bestPlayForDay, playSummary, dailySummary, findActiveShare, createShare, revokeShares, findSharePayload, incrementShareViews, seriesOf, seriesOverview, renameSeries, accountOverview, exportUserData, deleteUserAccount, importUserData } from './db.mjs';
 import {
   register as registerUser,
@@ -1809,7 +1811,7 @@ function handlePlayList(req, res, user, caseKey, shareToken, day) {
 /* ─────────────────────────────────────────── 编辑副本 ───────────────── */
 
 /** 允许在页面里直接改的字段。故意不含 place/dimension 等会改编号与封面的参数。 */
-const EDITABLE_FIELDS = ['title', 'intro', 'task', 'mechanism', 'truth', 'reward', 'cost', 'rules'];
+const EDITABLE_FIELDS = ['title', 'intro', 'task', 'mechanism', 'truth', 'reward', 'cost', 'rules', 'locations', 'timeline', 'clues'];
 
 async function handleCaseUpdate(req, res, user, caseKey) {
   if (!sameOriginOk(req)) {
@@ -1880,6 +1882,207 @@ async function handleCaseUpdate(req, res, user, caseKey) {
   }
   console.log(`[dread] 编辑副本 user=${user.username} key=${caseKey} fields=${Object.keys(patch).join(',')}`);
   sendJson(res, 200, { ok: true, record: { ...next, caseKey } });
+}
+
+/* ─────────────────────────── V2.5 局部模块 AI 重生成 & 独立审查 Agent ── */
+
+const SECTION_FIELDS = {
+  world: ['intro', 'mechanism', 'truth', 'reward', 'cost'],
+  rules: ['rules'],
+  entities: ['entities'],
+  choices_endings: ['keyChoices', 'endings'],
+  structure: ['locations', 'timeline', 'clues'],
+};
+
+async function handleCaseRegenerateSection(req, res, user, caseKey) {
+  if (!sameOriginOk(req)) {
+    sendJson(res, 403, { ok: false, kind: 'forbidden' });
+    return;
+  }
+  const body = await readJsonBody(req, res);
+  if (body === undefined) return;
+
+  const section = String(body?.section || '').trim();
+  const instruction = String(body?.instruction || '').trim().slice(0, 260);
+  if (!REGENERATE_SECTIONS[section]) {
+    sendJson(res, 400, { ok: false, kind: 'badinput', message: '不支持的局部重生成模块' });
+    return;
+  }
+  const existing = findCaseForUser(caseKey, user.id);
+  if (!existing) {
+    sendJson(res, 404, { ok: false, kind: 'not-found', message: '请先将副本保存到「我的副本」后再使用局部重生成' });
+    return;
+  }
+  if (!CFG.key || !CFG.endpoint) {
+    sendJson(res, 503, { ok: false, kind: 'unconfigured', message: '服务端未接入模型，无法执行局部重生成' });
+    return;
+  }
+  const ip = clientIp(req);
+  if (!rateAllow(ip)) {
+    sendJson(res, 429, { ok: false, kind: 'ratelimit', message: '请求太频繁，请稍后再试' });
+    return;
+  }
+
+  const { system, user: userPrompt } = buildSectionRegeneratePrompt(existing, section, instruction);
+  const up = await callUpstream(system, userPrompt);
+  if (!up.ok) {
+    sendJson(res, up.kind === 'quota' ? 429 : 502, { ok: false, kind: up.kind || 'upstream', message: '模型局部重生成失败，请稍后重试' });
+    return;
+  }
+  const parsed = extractJson(up.text);
+  if (!parsed || typeof parsed !== 'object') {
+    sendJson(res, 502, { ok: false, kind: 'unparsable', message: '模型返回内容不是合法 JSON' });
+    return;
+  }
+
+  const allowed = SECTION_FIELDS[section] || [];
+  const patch = {};
+  for (const field of allowed) {
+    if (Object.prototype.hasOwnProperty.call(parsed, field)) patch[field] = parsed[field];
+  }
+  if (!Object.keys(patch).length) {
+    sendJson(res, 502, { ok: false, kind: 'malformed', message: '模型未返回目标模块字段' });
+    return;
+  }
+
+  let next;
+  if (section === 'structure') {
+    const locations = normalizeLocations(patch.locations);
+    const timeline = normalizeTimeline(patch.timeline);
+    const clues = normalizeClues(patch.clues);
+    if (!locations.length && !timeline.length && !clues.length) {
+      sendJson(res, 502, { ok: false, kind: 'malformed', message: '生成的 V2 结构为空' });
+      return;
+    }
+    next = {
+      ...existing,
+      ...(locations.length ? { locations } : {}),
+      ...(timeline.length ? { timeline } : {}),
+      ...(clues.length ? { clues } : {}),
+    };
+  } else {
+    const merged = { ...existing, ...patch };
+    const input = pickInput({
+      genre: merged.genre,
+      dimension: merged.dimension,
+      difficulty: merged.difficultyId || merged.difficulty,
+      place: merged.place,
+      fear: merged.fear,
+      task: merged.task,
+      type: merged.type,
+      size: merged.size,
+      style: merged.style,
+    });
+    if (!input) {
+      sendJson(res, 400, { ok: false, kind: 'badinput' });
+      return;
+    }
+    let checked = validateRecord(merged, input);
+    if (!checked.ok) {
+      const salvaged = salvageRecord(merged, input);
+      if (salvaged) checked = validateRecord(salvaged.raw, input);
+    }
+    if (!checked.ok) {
+      sendJson(res, 422, { ok: false, kind: 'malformed', field: checked.field, message: `重生成结果未通过校验：${describeFailure(checked)}` });
+      return;
+    }
+    next = {
+      ...checked.record,
+      id: existing.id,
+      image: existing.image,
+      label: existing.label,
+      source: existing.source,
+      generatedAt: existing.generatedAt,
+    };
+  }
+
+  updateCaseForUser(caseKey, user.id, next);
+  const audit = auditCaseRecord(next, playEngine);
+  console.log(`[dread] 局部重生成 user=${user.username} key=${caseKey} section=${section} score=${audit.score}`);
+  sendJson(res, 200, { ok: true, section, record: { ...next, caseKey }, audit });
+}
+
+async function handleCaseAiReview(req, res, user, caseKey) {
+  if (!sameOriginOk(req)) {
+    sendJson(res, 403, { ok: false, kind: 'forbidden' });
+    return;
+  }
+  const body = await readJsonBody(req, res);
+  if (body === undefined) return;
+
+  let record = null;
+  if (caseKey === 'preview' && body?.record && typeof body.record === 'object') {
+    record = body.record;
+  } else {
+    record = findCaseForUser(caseKey, user.id);
+  }
+  if (!record) {
+    sendJson(res, 404, { ok: false, kind: 'not-found' });
+    return;
+  }
+
+  const audit = auditCaseRecord(record, playEngine);
+  if (!CFG.key || !CFG.endpoint) {
+    sendJson(res, 200, {
+      ok: true,
+      mode: 'deterministic',
+      audit,
+      aiReview: null,
+      message: '当前为演示模式，已返回确定性逻辑审查与 4 角色模拟通关报告。',
+    });
+    return;
+  }
+
+  const ip = clientIp(req);
+  if (!rateAllow(ip)) {
+    sendJson(res, 429, { ok: false, kind: 'ratelimit', message: '审查请求太频繁，请稍后再试' });
+    return;
+  }
+
+  const { system, user: userPrompt } = buildAiReviewPrompt(record, audit);
+  const up = await callUpstream(system, userPrompt);
+  if (!up.ok) {
+    sendJson(res, 200, {
+      ok: true,
+      mode: 'deterministic',
+      audit,
+      aiReview: null,
+      message: 'AI 审查模型暂时繁忙，已回退展示本地确定性审查报告。',
+    });
+    return;
+  }
+
+  const parsed = extractJson(up.text);
+  if (!parsed || typeof parsed !== 'object') {
+    sendJson(res, 200, {
+      ok: true,
+      mode: 'deterministic',
+      audit,
+      aiReview: null,
+      message: 'AI 审查输出格式异常，已展示本地确定性审查报告。',
+    });
+    return;
+  }
+
+  const aiReview = {
+    overallScore: Math.max(0, Math.min(100, Math.round(Number(parsed.overallScore) || audit.score))),
+    verdict: String(parsed.verdict || '').trim().slice(0, 140),
+    dimensions: Array.isArray(parsed.dimensions)
+      ? parsed.dimensions.slice(0, 6).map((d) => ({
+          name: String(d?.name || '维度').trim().slice(0, 20),
+          score: Math.max(0, Math.min(100, Math.round(Number(d?.score) || 70))),
+          comment: String(d?.comment || '').trim().slice(0, 120),
+        }))
+      : [],
+    strengths: Array.isArray(parsed.strengths) ? parsed.strengths.map((s) => String(s || '').trim().slice(0, 120)).filter(Boolean).slice(0, 4) : [],
+    weaknesses: Array.isArray(parsed.weaknesses) ? parsed.weaknesses.map((s) => String(s || '').trim().slice(0, 120)).filter(Boolean).slice(0, 5) : [],
+    rewriteSuggestions: Array.isArray(parsed.rewriteSuggestions)
+      ? parsed.rewriteSuggestions.map((s) => String(s || '').trim().slice(0, 140)).filter(Boolean).slice(0, 4)
+      : [],
+  };
+
+  console.log(`[dread] AI 审查完成 user=${user.username} key=${caseKey} score=${aiReview.overallScore}`);
+  sendJson(res, 200, { ok: true, mode: 'ai', audit, aiReview });
 }
 
 /* ─────────────────────────────────────────── 分享 ───────────────────── */
@@ -2422,6 +2625,20 @@ async function route(req, res) {
     if (!actor) return;
     const caseKey = decodeURIComponent(pathname.slice('/api/cases/'.length, -'/illustrate'.length));
     handleIllustrateBatch(req, res, actor.user, caseKey).catch((err) => fail(res, err));
+    return;
+  }
+  if (pathname.startsWith('/api/cases/') && pathname.endsWith('/regenerate-section') && req.method === 'POST') {
+    const actor = requireActor(req, res);
+    if (!actor) return;
+    const caseKey = decodeURIComponent(pathname.slice('/api/cases/'.length, -'/regenerate-section'.length));
+    handleCaseRegenerateSection(req, res, actor.user, caseKey).catch((err) => fail(res, err));
+    return;
+  }
+  if (pathname.startsWith('/api/cases/') && pathname.endsWith('/ai-review') && req.method === 'POST') {
+    const actor = requireActor(req, res);
+    if (!actor) return;
+    const caseKey = decodeURIComponent(pathname.slice('/api/cases/'.length, -'/ai-review'.length));
+    handleCaseAiReview(req, res, actor.user, caseKey).catch((err) => fail(res, err));
     return;
   }
   /* ── 分享（创建/撤销要登录；读取公开）──

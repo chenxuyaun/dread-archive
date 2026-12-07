@@ -115,11 +115,21 @@ endings 的 condition 里不许出现「照做规矩 1、2、3」「无视第 6 
   "cost": "必须付出的代价，具体、可感知、与 truth 相关",
   "endings": [
     { "title": "结局名，4-8 字", "condition": "达成条件：必须含一个可判定信号（照做规矩／看清线索／冒进／稳妥／道具），见上文", "text": "结局描写，60-120 字" }
+  ],
+  "locations": [
+    { "id": "loc-1", "name": "区域名", "access": "通行条件或初始状态", "links": ["相连区域名"], "note": "该区域可发现的异常或线索，20-45 字" }
+  ],
+  "timeline": [
+    { "phase": "阶段名（如 初始阶段/第一阶段/第二阶段/第三阶段/最终阶段）", "title": "节点标题，4-8 字", "event": "随时间推进发生的事件变化，20-45 字" }
+  ],
+  "clues": [
+    { "step": "01", "source": "线索来源", "find": "玩家观察到的具体细节", "leadsTo": "由此推导出的真相或解锁条件" }
   ]
 }
 
 keyChoices、entities 的数量按下文【难度约束】里给的区间给，不要多也不要少。
-entities 一个都不能缺——缺了这份档案就不完整，也无法生成怪物配图。`;
+entities 一个都不能缺——缺了这份档案就不完整，也无法生成怪物配图。
+locations（3-5 个关联地点）、timeline（4-5 个时间阶段）、clues（3-4 条递进线索）须与 rules/entities/truth 形成闭环。`;
 
 const NON_HORROR_SYSTEM_PROMPTS = {
   urban_martial: `你是一名中文都市高武互动副本设计师。写出可直接游玩的结构化档案，重点是现代城市秩序、武道体系、势力关系与行动代价。
@@ -134,7 +144,7 @@ const NON_HORROR_SYSTEM_PROMPTS = {
 
 结局 condition 必须能由试玩行为判定，优先使用这些信号：按战术/遵循招式、看清情报、冒进/强闯、稳妥/谨慎、道具/战利品。
 严格输出 JSON，不得加解释或 Markdown：
-{"title":"标题，6-14字","intro":"第二人称简介，120-200字","place":"具体地点","task":"可判定任务","mechanism":"可观察的武道/城市运行机制，100-180字","rules":["3-8条可验证的行动规则"],"entities":[{"name":"实体名","form":"外形和出现方式","behavior":"行为规律","tell":"识别或反制线索"}],"truth":"解释机制、利益与代价，80-150字","keyChoices":[{"choice":"具体取舍","consequence":"可推导后果"}],"reward":"具体收益","cost":"具体代价","endings":[{"title":"结局名","condition":"含一个可判定试玩信号","text":"结局描写，60-120字"}]}
+{"title":"标题，6-14字","intro":"第二人称简介，120-200字","place":"具体地点","task":"可判定任务","mechanism":"可观察的武道/城市运行机制，100-180字","rules":["3-8条可验证的行动规则"],"entities":[{"name":"实体名","form":"外形和出现方式","behavior":"行为规律","tell":"识别或反制线索"}],"truth":"解释机制、利益与代价，80-150字","keyChoices":[{"choice":"具体取舍","consequence":"可推导后果"}],"reward":"具体收益","cost":"具体代价","endings":[{"title":"结局名","condition":"含一个可判定试玩信号","text":"结局描写，60-120字"}],"locations":[{"id":"loc-1","name":"区域名","access":"通行条件","links":["相连区域名"],"note":"区域功能与线索"}],"timeline":[{"phase":"阶段","title":"节点标题","event":"局势变化"}],"clues":[{"step":"01","source":"来源","find":"细节","leadsTo":"推导结果"}]}
 实体、关键选择（keyChoices 至少 2 条）与结局（endings 至少 2 个）的数量必须严格满足下文【本难度的档案体量】，不得少给，且实体不能为空。`,
   cultivation: `你是一名中文修仙玄幻互动副本设计师。写出可直接游玩的结构化档案，重点是功法、境界、宗门关系、灵脉、法器和因果。
 
@@ -148,7 +158,7 @@ const NON_HORROR_SYSTEM_PROMPTS = {
 
 结局 condition 必须能由试玩行为判定，优先使用这些信号：遵循功法/法则、悟出线索/看清阵眼、冒进/强闯、稳妥/谨慎、法器/灵物。
 严格输出 JSON，不得加解释或 Markdown：
-{"title":"标题，6-14字","intro":"第二人称简介，120-200字","place":"具体地点","task":"可判定任务","mechanism":"可观察的修行/灵脉/阵法机制，100-180字","rules":["3-8条可验证的行动规则"],"entities":[{"name":"实体名","form":"形态和出现方式","behavior":"行为规律","tell":"识别或破解线索"}],"truth":"解释机制、因果与代价，80-150字","keyChoices":[{"choice":"具体取舍","consequence":"可推导后果"}],"reward":"具体收益","cost":"具体代价","endings":[{"title":"结局名","condition":"含一个可判定试玩信号","text":"结局描写，60-120字"}]}
+{"title":"标题，6-14字","intro":"第二人称简介，120-200字","place":"具体地点","task":"可判定任务","mechanism":"可观察的修行/灵脉/阵法机制，100-180字","rules":["3-8条可验证的行动规则"],"entities":[{"name":"实体名","form":"形态和出现方式","behavior":"行为规律","tell":"识别或破解线索"}],"truth":"解释机制、因果与代价，80-150字","keyChoices":[{"choice":"具体取舍","consequence":"可推导后果"}],"reward":"具体收益","cost":"具体代价","endings":[{"title":"结局名","condition":"含一个可判定试玩信号","text":"结局描写，60-120字"}],"locations":[{"id":"loc-1","name":"区域名","access":"通行条件","links":["相连区域名"],"note":"区域灵机与线索"}],"timeline":[{"phase":"阶段","title":"节点标题","event":"因果演变"}],"clues":[{"step":"01","source":"来源","find":"细节","leadsTo":"推导结果"}]}
 实体、关键选择（keyChoices 至少 2 条）与结局（endings 至少 2 个）的数量必须严格满足下文【本难度的档案体量】，不得少给，且实体不能为空。`,
 };
 
@@ -254,6 +264,95 @@ export function buildUserPrompt(input = {}) {
   lines.push('');
   lines.push('现在输出那份 JSON。');
   return lines.join('\n');
+}
+
+export const REGENERATE_SECTIONS = {
+  world: {
+    label: '世界观与底层机制',
+    schema: '{"intro":"120-200字第二人称开场","mechanism":"100-180字底层机制","truth":"80-150字隐藏真相","reward":"收益","cost":"代价"}',
+  },
+  rules: {
+    label: '核心入场规则',
+    schema: '{"rules":["3-6条可观察可验证且互不矛盾的入场规则"]}',
+  },
+  entities: {
+    label: '关键角色与实体',
+    schema: '{"entities":[{"name":"3-6字名称","form":"40-80字形态","behavior":"20-40字行为","tell":"15-30字破绽"}]}',
+  },
+  choices_endings: {
+    label: '关键抉择与多结局',
+    schema: '{"keyChoices":[{"choice":"取舍","consequence":"可推导后果"}],"endings":[{"title":"4-8字结局名","condition":"含可判定试玩信号","text":"60-120字结局"}]}',
+  },
+  structure: {
+    label: 'V2 地图、时间线与线索链',
+    schema: '{"locations":[{"id":"loc-1","name":"区域名","access":"通行条件","links":["相连区域名"],"note":"区域线索"}],"timeline":[{"phase":"阶段","title":"节点","event":"事件变化"}],"clues":[{"step":"01","source":"来源","find":"发现内容","leadsTo":"推导结果"}]}',
+  },
+};
+
+/** 组装单模块局部重生成提示词，确保只改目标模块且与原副本逻辑自洽 */
+export function buildSectionRegeneratePrompt(record, section, instruction = '') {
+  const spec = REGENERATE_SECTIONS[section];
+  if (!spec) throw new Error(`unknown section: ${section}`);
+  const system = `你是互动副本架构编辑师。现在只重写当前副本的【${spec.label}】模块，其余模块保持设定一致。
+必须用简体中文，严禁套话堆砌，严格输出纯 JSON（不要 Markdown 围栏或多余解释）：
+${spec.schema}`;
+  const user = [
+    `【当前副本上下文】`,
+    `- 标题：${record?.title || ''}`,
+    `- 题材：${record?.genre || 'horror'} / 维度：${record?.dimension || '现实层'} / 地点：${record?.place || ''}`,
+    `- 任务：${record?.task || ''}`,
+    `- 运行机制：${record?.mechanism || ''}`,
+    `- 隐藏真相：${record?.truth || ''}`,
+    `- 现有规则：${(record?.rules || []).join('；')}`,
+    `- 现有实体：${(record?.entities || []).map((e) => `${e.name}(${e.tell || ''})`).join('；')}`,
+    instruction ? `\n【创作者指定修改方向】\n${String(instruction).slice(0, 260)}` : '',
+    `\n请只输出【${spec.label}】的全新 JSON，确保与上述世界观、规则和真相形成更紧密的因果闭环。`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+  return { system, user };
+}
+
+/** 组装独立 AI 审查 Agent（对抗式评审）提示词 */
+export function buildAiReviewPrompt(record, deterministicReport = null) {
+  const system = `你是一名苛刻、独立的互动副本审查专家（Reviewer Agent）。你的职责不是夸奖作者，而是从玩家与桌面推演视角挑出逻辑漏洞、死局、平庸套路和不可验证的规则。
+严格用简体中文输出纯 JSON（不要 Markdown 围栏或解释）：
+{"overallScore":0到100整数,"verdict":"一句话总评，20-45字","dimensions":[{"name":"规则合理性","score":0到100,"comment":"简评"},{"name":"线索完整性","score":0到100,"comment":"简评"},{"name":"难度公平性","score":0到100,"comment":"简评"},{"name":"创意独特性","score":0到100,"comment":"简评"},{"name":"沉浸体验","score":0到100,"comment":"简评"}],"strengths":["2-3条真实亮点"],"weaknesses":["2-4条具体硬伤或漏洞"],"rewriteSuggestions":["2-3条可直接执行的修改指令"]}`;
+  const simSummary = deterministicReport?.simulations?.length
+    ? deterministicReport.simulations.map((s) => `${s.label}:${s.endingTitle}(${s.survived ? '生还' : '失败'},${s.turns}回合)`).join('；')
+    : '无';
+  const user = [
+    `【待审查副本】`,
+    JSON.stringify(
+      {
+        title: record?.title,
+        genre: record?.genre,
+        dimension: record?.dimension,
+        place: record?.place,
+        task: record?.task,
+        intro: record?.intro,
+        mechanism: record?.mechanism,
+        rules: record?.rules,
+        entities: record?.entities,
+        truth: record?.truth,
+        keyChoices: record?.keyChoices,
+        endings: record?.endings,
+        reward: record?.reward,
+        cost: record?.cost,
+        locations: record?.locations,
+        timeline: record?.timeline,
+        clues: record?.clues,
+      },
+      null,
+      2
+    ),
+    `\n【程序预检与 4 角色模拟通关结果】`,
+    `- 程序初评：${deterministicReport?.score ?? 'N/A'} 分（${deterministicReport?.grade ?? '-'}）`,
+    `- 模拟玩家结果：${simSummary}`,
+    `- 已知提醒：${(deterministicReport?.issues || []).join('；') || '无'}`,
+    `\n请输出独立对抗式审查 JSON。`,
+  ].join('\n');
+  return { system, user };
 }
 
 

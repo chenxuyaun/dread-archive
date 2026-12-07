@@ -500,6 +500,11 @@ export function validateRecord(raw, input) {
    */
   const image = imageForPlace(input.place.name, input.genre?.id || 'horror');
 
+  // V2 显式结构字段（可选，若模型/编辑器提供则规范化保留，缺失时由前端 deriveCaseStructureV2 自动派生）
+  const locations = normalizeLocations(raw.locations);
+  const timeline = normalizeTimeline(raw.timeline);
+  const clues = normalizeClues(raw.clues);
+
   return {
     ok: true,
     record: {
@@ -526,11 +531,55 @@ export function validateRecord(raw, input) {
       entities,
       reward,
       cost,
+      ...(locations.length ? { locations } : {}),
+      ...(timeline.length ? { timeline } : {}),
+      ...(clues.length ? { clues } : {}),
       // 标记来源，前端据此区分「模型生成」与「预设样例」
       source: 'model',
       generatedAt: new Date().toISOString(),
     },
   };
+}
+
+export function normalizeLocations(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((x) => x && typeof x === 'object' && String(x.name || '').trim())
+    .slice(0, 8)
+    .map((x, idx) => ({
+      id: String(x.id || `loc-${idx + 1}`).trim().slice(0, 32),
+      name: String(x.name).trim().slice(0, 40),
+      access: String(x.access || '自由通行').trim().slice(0, 60),
+      links: Array.isArray(x.links)
+        ? x.links.map((l) => String(l || '').trim().slice(0, 40)).filter(Boolean).slice(0, 6)
+        : [],
+      note: String(x.note || '').trim().slice(0, 120),
+    }));
+}
+
+export function normalizeTimeline(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((x) => x && typeof x === 'object' && (String(x.title || '').trim() || String(x.event || '').trim()))
+    .slice(0, 8)
+    .map((x, idx) => ({
+      phase: String(x.phase || `第${idx + 1}阶段`).trim().slice(0, 24),
+      title: String(x.title || `节点 ${idx + 1}`).trim().slice(0, 36),
+      event: String(x.event || '').trim().slice(0, 160),
+    }));
+}
+
+export function normalizeClues(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((x) => x && typeof x === 'object' && (String(x.find || '').trim() || String(x.source || '').trim()))
+    .slice(0, 8)
+    .map((x, idx) => ({
+      step: String(x.step || String(idx + 1).padStart(2, '0')).trim().slice(0, 12),
+      source: String(x.source || '现场观察').trim().slice(0, 40),
+      find: String(x.find || '').trim().slice(0, 140),
+      leadsTo: String(x.leadsTo || '').trim().slice(0, 120),
+    }));
 }
 
 /** 给前端/日志看的简短失败描述 */

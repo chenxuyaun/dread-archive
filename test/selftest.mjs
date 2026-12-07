@@ -20,7 +20,7 @@ import {
   difficultyForGenre,
   imageForPlace,
 } from '../server/catalog.mjs';
-import { buildUserPrompt, SYSTEM_PROMPT, systemPromptFor } from '../server/prompt.mjs';
+import { buildUserPrompt, SYSTEM_PROMPT, systemPromptFor, buildSectionRegeneratePrompt, buildAiReviewPrompt, REGENERATE_SECTIONS } from '../server/prompt.mjs';
 import { extractJson, stripLeadingIndex, findMirroredRules, validateRecord, makeCaseId, salvageRecord, contentWarnings } from '../server/validate.mjs';
 import { auditCaseRecord, deriveCaseStructureV2, extractWorldVault } from '../src/case-auditor.mjs';
 import * as playEngine from '../src/play-engine.mjs';
@@ -712,6 +712,23 @@ console.log('== V2 质量审查、4 角色模拟通关、结构派生与世界�
   ]);
   check('世界观资产库去重地点与实体', vault.places.length === 2 && vault.entities.length === 3, `${vault.places.length}/${vault.entities.length}`);
   check('世界观资产库收录规则机制与道具遗产', vault.rules.length === 2 && vault.artifacts.length === 3, `${vault.rules.length}/${vault.artifacts.length}`);
+
+  // V2.5 原生 V2 字段、局部重生成提示词、独立审查 Agent 提示词
+  const withV2 = validateRecord(
+    {
+      ...goodRaw,
+      locations: [{ id: 'loc-1', name: '门厅', access: '初始', links: ['钟室'], note: '墙上挂着值班簿' }],
+      timeline: [{ phase: '初始阶段', title: '核对簿子', event: '推门进入钟楼' }],
+      clues: [{ step: '01', source: '值班簿', find: '日期停在昨晚', leadsTo: '发现十三分钟循环' }],
+    },
+    mildInput
+  );
+  check('校验器保留并规范化原生 V2 locations/timeline/clues', withV2.ok && withV2.record.locations?.length === 1 && withV2.record.timeline?.length === 1 && withV2.record.clues?.length === 1);
+  check('系统提示词包含 V2 结构字段要求', SYSTEM_PROMPT.includes('"locations"') && SYSTEM_PROMPT.includes('"timeline"') && SYSTEM_PROMPT.includes('"clues"'));
+  const secPrompt = buildSectionRegeneratePrompt(goodRaw, 'rules', '让规则更隐晦');
+  check('单模块重生成提示词含目标模块与创作者指令', Object.keys(REGENERATE_SECTIONS).length === 5 && secPrompt.system.includes('核心入场规则') && secPrompt.user.includes('让规则更隐晦'));
+  const revPrompt = buildAiReviewPrompt(goodRaw, report);
+  check('独立 AI 审查 Agent 提示词含 5 维评分与模拟通关摘要', revPrompt.system.includes('规则合理性') && revPrompt.system.includes('创意独特性') && revPrompt.user.includes('普通探索型'));
 }
 
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);

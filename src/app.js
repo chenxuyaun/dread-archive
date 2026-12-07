@@ -3567,10 +3567,12 @@ function previewMarkup(record = currentRecord, options = {}) {
       ${share ? "" : `<section class="v2-tools-block" id="case-v2-block">
         <div class="v2-tools-bar">
           <button class="plain-button" type="button" data-action="run-audit">${icon("pulse")}质量审查 & 4 角色模拟通关</button>
-          <button class="plain-button" type="button" data-action="toggle-v2">${icon("layers")}V2 结构图（地图 / 时间线 / 线索链）</button>
+          <button class="plain-button" type="button" data-action="toggle-v2">${icon("layers")}V2 节点图编辑器（地图 / 时间线 / 线索链）</button>
+          <button class="plain-button" type="button" data-action="toggle-regen">${icon("refresh")}AI 局部重生成</button>
         </div>
         <div id="case-audit-output" hidden></div>
         <div id="case-v2-output" hidden></div>
+        <div id="case-regen-output" hidden></div>
       </section>
       <div class="preview-collection" id="case-collection" hidden></div>
       <div class="series-chain" id="series-chain" hidden></div>`}
@@ -4351,6 +4353,8 @@ function updatePreview(record) {
   if (auditOut) { auditOut.hidden = true; auditOut.innerHTML = ""; }
   const v2Out = document.querySelector("#case-v2-output");
   if (v2Out) { v2Out.hidden = true; v2Out.innerHTML = ""; }
+  const regenOut = document.querySelector("#case-regen-output");
+  if (regenOut) { regenOut.hidden = true; regenOut.innerHTML = ""; }
 
   // 关键选择与结局是本次新增的两个区块，生成结果一定有；预设样例也补齐了
   const choices = document.querySelector("#case-choices");
@@ -5161,7 +5165,7 @@ root.addEventListener("click", (event) => {
     const out = document.querySelector("#case-audit-output");
     if (!out || !currentRecord) return;
     out.hidden = false;
-    out.innerHTML = `<p class="v2-loading">正在运行 6 维逻辑审查与 4 类模拟玩家通关测试…</p>`;
+    out.innerHTML = `<p class="v2-loading">正在运行 7 项逻辑审查与 4 类模拟玩家通关测试…</p>`;
     Promise.all([
       ensureCaseAuditor(),
       playEngine ? Promise.resolve(playEngine) : import("/play-engine.mjs").then((m) => (playEngine = m)),
@@ -5171,14 +5175,130 @@ root.addEventListener("click", (event) => {
         out.innerHTML = `<div class="audit-card">
           <div class="audit-head">
             <div><strong>质量审查报告 · 评级 ${esc(rep.grade)}（${rep.score} / 100）</strong><small>4 类模拟玩家覆盖 ${rep.reachableEndings.length} / ${rep.totalEndings} 个结局</small></div>
+            <button class="plain-button" type="button" data-action="run-ai-review">${icon("pulse")}召唤 AI 独立审查 Agent</button>
           </div>
           <div class="audit-checks">${rep.checks.map((c) => `<span class="audit-pill ${c.ok ? "is-ok" : "is-warn"}">${c.ok ? "✓" : "!"} ${esc(c.label)} · ${esc(c.detail)}</span>`).join("")}</div>
           <div class="sim-grid">${rep.simulations.map((s) => `<div class="sim-card ${s.survived ? "is-pass" : "is-fail"}"><strong>${esc(s.label)}</strong><p>${esc(s.endingTitle)}（${s.turns} 回合）</p><small>线索 ${s.clue} · 状态 ${s.sanity}</small></div>`).join("")}</div>
           ${rep.issues.length ? `<ul class="audit-issues">${rep.issues.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>` : `<p class="audit-pass-note">全部逻辑检查与模拟通关验证通过，未发现明显死局或规则冲突。</p>`}
+          <div id="ai-review-host" hidden></div>
         </div>`;
       })
       .catch(() => {
         out.innerHTML = `<p class="v2-loading">审查模块加载失败，请刷新重试。</p>`;
+      });
+    return;
+  }
+  const aiRevBtn = event.target.closest('[data-action="run-ai-review"]');
+  if (aiRevBtn) {
+    event.preventDefault();
+    const host = document.querySelector("#ai-review-host");
+    if (!host || !currentRecord) return;
+    aiRevBtn.disabled = true;
+    host.hidden = false;
+    host.innerHTML = `<p class="v2-loading">正在召唤独立对抗式 AI 审查 Agent（从 5 个维度找漏洞与套路）…</p>`;
+    const key = currentCaseKey || "preview";
+    apiJson(`/api/cases/${encodeURIComponent(key)}/ai-review`, {
+      method: "POST",
+      body: key === "preview" ? { record: currentRecord } : {},
+    })
+      .then((res) => {
+        const data = res?.data;
+        if (!res?.ok || !data?.ok) {
+          host.innerHTML = `<p class="v2-loading">${esc(data?.message || "AI 审查调用失败，请稍后重试。")}</p>`;
+          return;
+        }
+        if (!data.aiReview) {
+          host.innerHTML = `<p class="v2-loading">${esc(data.message || "未接入模型，仅展示本地确定性审查。")}</p>`;
+          return;
+        }
+        const rv = data.aiReview;
+        host.innerHTML = `<div class="ai-review-box">
+          <div class="ai-review-top"><strong>AI 独立审查 Agent · ${rv.overallScore} / 100</strong><p>${esc(rv.verdict)}</p></div>
+          ${rv.dimensions?.length ? `<div class="ai-dim-list">${rv.dimensions.map((d) => `<div class="ai-dim-row"><span>${esc(d.name)}</span><div class="ai-dim-bar"><i style="width:${d.score}%"></i></div><code>${d.score}</code><small>${esc(d.comment)}</small></div>`).join("")}</div>` : ""}
+          ${rv.weaknesses?.length ? `<div class="ai-review-sec"><h5>发现的硬伤与漏洞</h5><ul>${rv.weaknesses.map((w) => `<li>${esc(w)}</li>`).join("")}</ul></div>` : ""}
+          ${rv.rewriteSuggestions?.length ? `<div class="ai-review-sec"><h5>可执行修改建议</h5><ul>${rv.rewriteSuggestions.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></div>` : ""}
+          ${rv.strengths?.length ? `<div class="ai-review-sec"><h5>亮点保留</h5><ul>${rv.strengths.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></div>` : ""}
+        </div>`;
+      })
+      .catch(() => {
+        host.innerHTML = `<p class="v2-loading">网络异常，AI 审查未能完成。</p>`;
+      })
+      .finally(() => {
+        aiRevBtn.disabled = false;
+      });
+    return;
+  }
+  const regenToggle = event.target.closest('[data-action="toggle-regen"]');
+  if (regenToggle) {
+    event.preventDefault();
+    const out = document.querySelector("#case-regen-output");
+    if (!out || !currentRecord) return;
+    if (!out.hidden && out.innerHTML) {
+      out.hidden = true;
+      return;
+    }
+    out.hidden = false;
+    out.innerHTML = `<div class="v2-card regen-card">
+      <div class="v2-editor-head">
+        <strong>单模块 AI 局部重生成</strong>
+        <small>${currentCaseKey ? "改完自动校验、落盘并联动审查" : "提示：请先保存为云端副本后使用"}</small>
+      </div>
+      <div class="regen-sections" role="group" aria-label="选择重生成模块">
+        <button class="choice-chip is-active" type="button" data-regen-sec="rules">核心入场规则</button>
+        <button class="choice-chip" type="button" data-regen-sec="entities">关键角色与实体</button>
+        <button class="choice-chip" type="button" data-regen-sec="choices_endings">关键抉择与结局</button>
+        <button class="choice-chip" type="button" data-regen-sec="world">世界观与真相</button>
+        <button class="choice-chip" type="button" data-regen-sec="structure">V2 地图/时间线/线索链</button>
+      </div>
+      <div class="regen-input-row">
+        <input class="control" id="regen-instruction" maxlength="240" placeholder="可选：补充修改方向（如：规则更隐晦、增加一个反转结局、强化实体破绽）" />
+        <button class="primary-button" type="button" data-action="exec-regen" ${currentCaseKey ? "" : "disabled"}>AI 重生成该模块</button>
+      </div>
+      <p class="v2-loading" id="regen-status" hidden></p>
+    </div>`;
+    return;
+  }
+  const regenSecBtn = event.target.closest("[data-regen-sec]");
+  if (regenSecBtn) {
+    event.preventDefault();
+    document.querySelectorAll("[data-regen-sec]").forEach((b) => b.classList.toggle("is-active", b === regenSecBtn));
+    return;
+  }
+  const execRegenBtn = event.target.closest('[data-action="exec-regen"]');
+  if (execRegenBtn) {
+    event.preventDefault();
+    if (!currentCaseKey) {
+      showToast("请先将副本保存到「我的副本」后再局部重生成。");
+      return;
+    }
+    const activeSec = document.querySelector("[data-regen-sec].is-active")?.dataset.regenSec || "rules";
+    const instruction = document.querySelector("#regen-instruction")?.value?.trim() || "";
+    const status = document.querySelector("#regen-status");
+    execRegenBtn.disabled = true;
+    if (status) {
+      status.hidden = false;
+      status.textContent = "正在调用模型定向重写该模块并做逻辑校验…";
+    }
+    apiJson(`/api/cases/${encodeURIComponent(currentCaseKey)}/regenerate-section`, {
+      method: "POST",
+      body: { section: activeSec, instruction },
+    })
+      .then((res) => {
+        if (!res?.ok || !res.data?.ok) {
+          if (status) status.textContent = res?.data?.message || "局部重生成失败，请稍后重试。";
+          return;
+        }
+        currentRecord = res.data.record;
+        updatePreview(currentRecord);
+        syncCloudCases().catch(() => {});
+        const a = res.data.audit;
+        showToast(a ? `局部重生成已保存 · 联动审查 ${a.grade}（${a.score} 分）。` : "局部重生成已保存。");
+      })
+      .catch(() => {
+        if (status) status.textContent = "网络异常，局部重生成未完成。";
+      })
+      .finally(() => {
+        execRegenBtn.disabled = false;
       });
     return;
   }
@@ -5195,18 +5315,99 @@ root.addEventListener("click", (event) => {
     ensureCaseAuditor()
       .then((auditor) => {
         const v2 = auditor.deriveCaseStructureV2(currentRecord);
-        out.innerHTML = `<div class="v2-card">
-          <h4>A. 副本地图与通行路线</h4>
-          <div class="v2-map-grid">${v2.locations.map((loc) => `<div class="v2-node"><strong>${esc(loc.name)}</strong><small>通行：${esc(loc.access)}</small><p>${esc(loc.note)}</p>${loc.links?.length ? `<span>→ ${esc(loc.links.join(" / "))}</span>` : ""}</div>`).join("")}</div>
-          <h4>B. 事件时间线</h4>
-          <ol class="v2-timeline">${v2.timeline.map((t) => `<li><code>${esc(t.phase)}</code><strong>${esc(t.title)}</strong><span>${esc(t.event)}</span></li>`).join("")}</ol>
-          <h4>C. 线索依赖链</h4>
-          <div class="v2-clues">${v2.clues.map((c) => `<div class="v2-clue"><code>${esc(c.step)}</code><div><strong>${esc(c.source)}</strong> → ${esc(c.find)}<small>推导出：${esc(c.leadsTo)}</small></div></div>`).join("")}</div>
-        </div>`;
+        window.__v2Draft = {
+          locations: v2.locations.map((l) => ({ ...l, links: Array.isArray(l.links) ? [...l.links] : [] })),
+          timeline: v2.timeline.map((t) => ({ ...t })),
+          clues: v2.clues.map((c) => ({ ...c })),
+          selectedLoc: 0,
+        };
+        renderV2InteractiveEditor(out);
       })
       .catch(() => {
         out.innerHTML = `<p class="v2-loading">V2 结构模块加载失败。</p>`;
       });
+    return;
+  }
+  const v2NodeClick = event.target.closest("[data-v2-select-loc]");
+  if (v2NodeClick && window.__v2Draft) {
+    event.preventDefault();
+    window.__v2Draft.selectedLoc = Number(v2NodeClick.dataset.v2SelectLoc) || 0;
+    renderV2InteractiveEditor(document.querySelector("#case-v2-output"));
+    return;
+  }
+  const v2AddLoc = event.target.closest('[data-action="v2-add-loc"]');
+  if (v2AddLoc && window.__v2Draft) {
+    event.preventDefault();
+    const n = window.__v2Draft.locations.length + 1;
+    window.__v2Draft.locations.push({ id: `loc-${n}`, name: `新区域 ${n}`, access: "待定通行条件", links: [], note: "补充该区域线索或异常" });
+    window.__v2Draft.selectedLoc = window.__v2Draft.locations.length - 1;
+    renderV2InteractiveEditor(document.querySelector("#case-v2-output"));
+    return;
+  }
+  const v2DelLoc = event.target.closest('[data-action="v2-del-loc"]');
+  if (v2DelLoc && window.__v2Draft && window.__v2Draft.locations.length > 1) {
+    event.preventDefault();
+    const idx = window.__v2Draft.selectedLoc || 0;
+    window.__v2Draft.locations.splice(idx, 1);
+    window.__v2Draft.selectedLoc = Math.max(0, idx - 1);
+    renderV2InteractiveEditor(document.querySelector("#case-v2-output"));
+    return;
+  }
+  const v2AddTl = event.target.closest('[data-action="v2-add-tl"]');
+  if (v2AddTl && window.__v2Draft) {
+    event.preventDefault();
+    const n = window.__v2Draft.timeline.length + 1;
+    window.__v2Draft.timeline.push({ phase: `第${n}阶段`, title: "新增事件节点", event: "描述局势如何推进" });
+    renderV2InteractiveEditor(document.querySelector("#case-v2-output"));
+    return;
+  }
+  const v2AddClue = event.target.closest('[data-action="v2-add-clue"]');
+  if (v2AddClue && window.__v2Draft) {
+    event.preventDefault();
+    const n = window.__v2Draft.clues.length + 1;
+    window.__v2Draft.clues.push({ step: String(n).padStart(2, "0"), source: "现场线索", find: "可观察细节", leadsTo: "推导结论" });
+    renderV2InteractiveEditor(document.querySelector("#case-v2-output"));
+    return;
+  }
+  const v2SaveBtn = event.target.closest('[data-action="save-v2-editor"]');
+  if (v2SaveBtn && window.__v2Draft && currentRecord) {
+    event.preventDefault();
+    syncV2DraftFromInputs();
+    const payload = {
+      locations: window.__v2Draft.locations,
+      timeline: window.__v2Draft.timeline,
+      clues: window.__v2Draft.clues,
+    };
+    v2SaveBtn.disabled = true;
+    const finishSave = (savedRec) => {
+      currentRecord = savedRec;
+      renderV2InteractiveEditor(document.querySelector("#case-v2-output"));
+      Promise.all([
+        ensureCaseAuditor(),
+        playEngine ? Promise.resolve(playEngine) : import("/play-engine.mjs").then((m) => (playEngine = m)),
+      ])
+        .then(([auditor, engine]) => {
+          const rep = auditor.auditCaseRecord(currentRecord, engine);
+          showToast(`V2 节点结构已保存 · 联动审查 ${rep.grade}（${rep.score} 分）。`);
+        })
+        .catch(() => showToast("V2 节点结构已保存。"));
+    };
+    if (currentCaseKey) {
+      apiJson(`/api/cases/${encodeURIComponent(currentCaseKey)}`, { method: "PATCH", body: payload })
+        .then((res) => {
+          if (!res?.ok || !res.data?.ok) {
+            showToast(res?.data?.message || "保存 V2 结构失败。");
+            return;
+          }
+          syncCloudCases().catch(() => {});
+          finishSave(res.data.record);
+        })
+        .catch(() => showToast("网络异常，未保存 V2 结构。"))
+        .finally(() => { v2SaveBtn.disabled = false; });
+    } else {
+      finishSave({ ...currentRecord, ...payload });
+      v2SaveBtn.disabled = false;
+    }
     return;
   }
   const useIndex = event.target.closest("[data-use-index]");
@@ -5359,3 +5560,142 @@ maybeRenderShareView()
 
 
 
+
+
+/** 将 V2 可视化编辑器的输入框同步回草稿对象 */
+function syncV2DraftFromInputs() {
+  const d = window.__v2Draft;
+  if (!d) return;
+  const idx = d.selectedLoc || 0;
+  const loc = d.locations[idx];
+  if (loc) {
+    const n = document.querySelector("#v2-loc-name")?.value?.trim();
+    const a = document.querySelector("#v2-loc-access")?.value?.trim();
+    const l = document.querySelector("#v2-loc-links")?.value || "";
+    const note = document.querySelector("#v2-loc-note")?.value?.trim();
+    if (n !== undefined && n) loc.name = n;
+    if (a !== undefined) loc.access = a;
+    loc.links = l.split(/[,，、/]/).map((s) => s.trim()).filter(Boolean);
+    if (note !== undefined) loc.note = note;
+  }
+  document.querySelectorAll("[data-v2-tl-idx]").forEach((row) => {
+    const i = Number(row.dataset.v2TlIdx);
+    if (!d.timeline[i]) return;
+    d.timeline[i].phase = row.querySelector("[data-tl-field='phase']")?.value?.trim() || d.timeline[i].phase;
+    d.timeline[i].title = row.querySelector("[data-tl-field='title']")?.value?.trim() || d.timeline[i].title;
+    d.timeline[i].event = row.querySelector("[data-tl-field='event']")?.value?.trim() || "";
+  });
+  document.querySelectorAll("[data-v2-clue-idx]").forEach((row) => {
+    const i = Number(row.dataset.v2ClueIdx);
+    if (!d.clues[i]) return;
+    d.clues[i].source = row.querySelector("[data-clue-field='source']")?.value?.trim() || "";
+    d.clues[i].find = row.querySelector("[data-clue-field='find']")?.value?.trim() || "";
+    d.clues[i].leadsTo = row.querySelector("[data-clue-field='leadsTo']")?.value?.trim() || "";
+  });
+}
+
+/** 渲染交互式 SVG 地点拓扑图 + 时间线/线索链编辑器 */
+function renderV2InteractiveEditor(host) {
+  const d = window.__v2Draft;
+  if (!host || !d) return;
+  const locs = d.locations;
+  const sel = Math.min(d.selectedLoc || 0, Math.max(0, locs.length - 1));
+  d.selectedLoc = sel;
+
+  // 计算每个节点在 SVG 画布中的坐标（双排拓扑布局）
+  const cols = Math.max(2, Math.ceil(locs.length / 2));
+  const nodeW = 156;
+  const nodeH = 54;
+  const gapX = 36;
+  const gapY = 46;
+  const pad = 20;
+  const svgW = pad * 2 + cols * nodeW + (cols - 1) * gapX;
+  const rows = locs.length > 2 ? 2 : 1;
+  const svgH = pad * 2 + rows * nodeH + (rows - 1) * gapY;
+
+  const pos = locs.map((_, i) => {
+    const r = i < cols ? 0 : 1;
+    const c = r === 0 ? i : i - cols;
+    const x = pad + c * (nodeW + gapX);
+    const y = pad + r * (nodeH + gapY);
+    return { x, y, cx: x + nodeW / 2, cy: y + nodeH / 2 };
+  });
+
+  // 根据 links 匹配有向边（模糊匹配节点名，若无显式连线则按顺序连接保证拓扑可见）
+  const edges = [];
+  locs.forEach((loc, i) => {
+    const targets = (loc.links || [])
+      .map((lk) => locs.findIndex((other, j) => j !== i && (other.name.includes(lk) || lk.includes(other.name))))
+      .filter((j) => j >= 0);
+    if (targets.length) {
+      targets.forEach((j) => edges.push([i, j]));
+    } else if (i + 1 < locs.length) {
+      edges.push([i, i + 1]);
+    }
+  });
+
+  const edgeSvg = edges
+    .map(([a, b]) => {
+      const p1 = pos[a];
+      const p2 = pos[b];
+      return `<line x1="${p1.cx}" y1="${p1.cy}" x2="${p2.cx}" y2="${p2.cy}" class="v2-edge" marker-end="url(#v2-arrow)" />`;
+    })
+    .join("");
+
+  const nodeSvg = locs
+    .map((loc, i) => {
+      const p = pos[i];
+      const active = i === sel;
+      return `<g class="v2-svg-node ${active ? "is-selected" : ""}" data-v2-select-loc="${i}" transform="translate(${p.x},${p.y})">
+        <rect width="${nodeW}" height="${nodeH}" rx="4" />
+        <text x="10" y="22" class="v2-svg-title">${esc(String(loc.name).slice(0, 12))}</text>
+        <text x="10" y="40" class="v2-svg-sub">${esc(String(loc.access || "自由通行").slice(0, 15))}</text>
+      </g>`;
+    })
+    .join("");
+
+  const cur = locs[sel] || { name: "", access: "", links: [], note: "" };
+
+  host.innerHTML = `<div class="v2-card v2-editor">
+    <div class="v2-editor-head">
+      <strong>V2 可视化节点图编辑器</strong>
+      <div class="v2-editor-actions">
+        <button class="plain-button" type="button" data-action="v2-add-loc">+ 新增地点</button>
+        <button class="primary-button" type="button" data-action="save-v2-editor">保存 V2 结构并联动审查</button>
+      </div>
+    </div>
+    <h4>A. 副本地图拓扑（点击画布节点编辑）</h4>
+    <div class="v2-svg-wrap">
+      <svg class="v2-svg-graph" viewBox="0 0 ${svgW} ${svgH}" role="img" aria-label="副本地图节点连线图">
+        <defs>
+          <marker id="v2-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#b96d68" />
+          </marker>
+        </defs>
+        ${edgeSvg}
+        ${nodeSvg}
+      </svg>
+    </div>
+    <div class="v2-loc-inspector">
+      <div class="v2-loc-fields">
+        <label><span>节点名称</span><input class="control" id="v2-loc-name" value="${esc(cur.name)}" /></label>
+        <label><span>通行条件</span><input class="control" id="v2-loc-access" value="${esc(cur.access || "")}" /></label>
+        <label><span>相连区域（逗号分隔）</span><input class="control" id="v2-loc-links" value="${esc((cur.links || []).join("，"))}" /></label>
+        <label><span>区域异常与线索</span><input class="control" id="v2-loc-note" value="${esc(cur.note || "")}" /></label>
+      </div>
+      ${locs.length > 1 ? `<button class="small-link" type="button" data-action="v2-del-loc">删除当前节点</button>` : ""}
+    </div>
+    <div class="v2-subhead"><h4>B. 事件时间线</h4><button class="small-link" type="button" data-action="v2-add-tl">+ 新增阶段</button></div>
+    <div class="v2-edit-list">${d.timeline.map((t, i) => `<div class="v2-edit-row" data-v2-tl-idx="${i}">
+      <input class="control v2-sm" data-tl-field="phase" value="${esc(t.phase)}" aria-label="阶段" />
+      <input class="control v2-md" data-tl-field="title" value="${esc(t.title)}" aria-label="标题" />
+      <input class="control v2-lg" data-tl-field="event" value="${esc(t.event)}" aria-label="事件内容" />
+    </div>`).join("")}</div>
+    <div class="v2-subhead"><h4>C. 线索依赖链</h4><button class="small-link" type="button" data-action="v2-add-clue">+ 新增线索</button></div>
+    <div class="v2-edit-list">${d.clues.map((c, i) => `<div class="v2-edit-row" data-v2-clue-idx="${i}">
+      <input class="control v2-sm" data-clue-field="source" value="${esc(c.source)}" aria-label="来源" />
+      <input class="control v2-md" data-clue-field="find" value="${esc(c.find)}" aria-label="发现细节" />
+      <input class="control v2-lg" data-clue-field="leadsTo" value="${esc(c.leadsTo)}" aria-label="推导结果" />
+    </div>`).join("")}</div>
+  </div>`;
+}
