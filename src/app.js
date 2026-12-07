@@ -1523,6 +1523,17 @@ function playStatMarkup(label, value, max, tone) {
  * 挂一个全局监听、按当前视图判断，比每次重渲染都绑/解绑省事；
  * 输入框里打字时不受影响（下面会排除）。
  */
+/**
+ * 手机上给"按 1 – 5 可以直接选"是假提示：用户没有物理键盘，照着找也找不到。
+ * 用触摸点 + 指针类型判断，触屏设备改成"点下面的选项继续"。
+ */
+function playHintText(count) {
+  const touch =
+    typeof navigator !== "undefined" &&
+    (navigator.maxTouchPoints > 0 || (window.matchMedia?.("(pointer: coarse)")?.matches ?? false));
+  return touch ? "点下面的选项继续" : `按 1 – ${count} 可以直接选`;
+}
+
 function handlePlayHotkey(event) {
   if (document.body.dataset.currentView !== "play") return;
   if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -1666,7 +1677,7 @@ function playView() {
       ${enc.hint ? `<p class="play-scene-hint">${esc(enc.hint)}</p>` : ""}
     </section>
     <section class="play-choices" aria-label="行动">
-      <p class="play-hint">按 1 – ${options.length} 可以直接选</p>
+      <p class="play-hint">${playHintText(options.length)}</p>
       ${options
         .map(
           (option) => `<button class="play-choice" type="button" data-play-choice="${esc(option.id)}">
@@ -2064,7 +2075,7 @@ function applySceneCover(url) {
 function resetCover(record) {
   const cover = document.querySelector("#case-image");
   if (!cover) return;
-  cover.src = record.image;
+  cover.src = coverImageOf(record);
   cover.alt = `${record.place}的异常场景`;
   delete cover.dataset.generated;
   const box = document.querySelector("#case-cover");
@@ -3124,6 +3135,24 @@ function shareArtMarkup(art = [], record) {
   </section>`;
 }
 
+/**
+ * 预览封面用哪张图。
+ *
+ * 内置样例副本带 record.image；模型生成的副本没有这个字段，
+ * 直接取 record.image 会拼出 src="undefined"（浏览器会当成 /undefined 去请求，变成破图）。
+ * 分享页更明显：它是别人点进来的第一屏。
+ */
+const DEFAULT_COVER = "/assets/covers/clocktower.webp";
+function coverImageOf(record, art = [], share = false) {
+  if (share) {
+    const scene = art.find((a) => a && a.target === "scene" && a.url);
+    return scene?.url || DEFAULT_COVER;
+  }
+  if (record?.image) return record.image;
+  const scene = art.find((a) => a && a.target === "scene" && a.url);
+  return scene?.url || DEFAULT_COVER;
+}
+
 function previewMarkup(record = currentRecord, options = {}) {
   // share 模式：只读展示，去掉生成状态、配图操作、收藏/分享按钮
   const share = Boolean(options.share);
@@ -3146,7 +3175,7 @@ function previewMarkup(record = currentRecord, options = {}) {
     </div>`
     }
     <p class="demo-banner" id="demo-banner" ${share ? "hidden" : serviceState.ready ? "hidden" : ""}>${icon("lock")}演示模式：服务端未接入模型，生成会回退到预设样例，不会调用任何模型。</p>
-    <div class="case-cover" id="case-cover"><img id="case-image" src="${share && (options.art || []).find((a) => a.target === "scene")?.url ? options.art.find((a) => a.target === "scene").url : record.image}" alt="${esc(record.place)}的异常场景" /><div class="cover-vignette"></div><div class="cover-caption"><div><p id="case-place">${esc(record.place)} / ${esc(record.label)}</p><h2 id="case-title">${esc(record.title)}</h2></div><span class="archive-stamp">异闻<br />存档</span></div></div>
+    <div class="case-cover" id="case-cover"><img id="case-image" src="${esc(coverImageOf(record, options.art || [], share))}" alt="${esc(record.place)}的异常场景" /><div class="cover-vignette"></div><div class="cover-caption"><div><p id="case-place">${esc(record.place)} / ${esc(record.label)}</p><h2 id="case-title">${esc(record.title)}</h2></div><span class="archive-stamp">异闻<br />存档</span></div></div>
     <div class="preview-body">
       <div class="case-meta-row"><div class="case-tags"><span class="tag wine" id="case-type">${esc(record.type)}</span><span class="tag" id="case-size">${esc(record.size)}</span><span class="tag" id="case-level">${esc(record.difficulty)}</span><span class="tag" id="case-style">${esc(record.style)}</span><span class="tag dimension" id="case-dimension">${esc(record.dimension || "现实层")}</span></div><span class="case-id" id="case-id">${esc(record.id)} / REV.01</span></div>
       <p class="preview-task"><span>进入目标</span><strong id="case-task">${esc(record.task)}</strong></p>

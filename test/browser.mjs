@@ -983,6 +983,91 @@ console.log('== 手机端生成后要能看见结果 ==');
   check('生成完成后结果标题在视口内', finalVisible === true, String(finalVisible));
 }
 
+/* 手机端试玩：这是手机上真正会花时间的地方，之前只测过桌面宽度。
+   两个重点：一是别横向破版；二是别给物理键盘的提示（用户找不到那个键）。 */
+
+/* 封面不能是 "undefined"：模型生成的副本没有 record.image 字段，
+   旧代码直接拼 record.image，浏览器会去请求 /undefined 显示破图。
+   分享页是别人点进来的第一屏，破图最伤。 */
+console.log('== 预览封面不留破图 ==');
+{
+  const cover = await evaluate(`(() => {
+    const img = document.querySelector("#case-image");
+    if (!img) return { missing: true };
+    const src = img.getAttribute("src") || "";
+    return {
+      src,
+      bad: src === "undefined" || src.endsWith("/undefined"),
+      complete: img.complete,
+      natural: img.naturalWidth,
+    };
+  })()`);
+  check('封面地址不是 undefined', cover.bad !== true, JSON.stringify(cover));
+  check('封面确实加载出来了', cover.natural > 0, JSON.stringify(cover));
+
+  const brokenAll = await evaluate(`Array.from(document.images)
+    .filter((i) => (i.getAttribute('src') || '').trim().length > 0 && i.complete && i.naturalWidth === 0)
+    .map((i) => i.getAttribute('src'))`);
+  check('页面上没有加载失败的图', brokenAll.length === 0, JSON.stringify(brokenAll));
+}
+
+console.log('== 手机端试玩 ==');
+{
+  await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await evaluate(`window.scrollTo(0, 0)`);
+  await sleep(300);
+
+  const entered = await evaluate(`(() => {
+    const btn = document.querySelector('[data-action="play"]');
+    if (!btn) return false;
+    btn.click();
+    return true;
+  })()`);
+  if (!entered) {
+    check('手机端能进入试玩', false, '找不到试玩按钮');
+  } else {
+    await waitFor('手机端试玩渲染', () => evaluate(`!!document.querySelector(".play-shell")`), 15000);
+
+    const mobilePlay = await evaluate(`(() => {
+      const scrollX = document.documentElement.scrollWidth - window.innerWidth;
+      const hint = document.querySelector(".play-hint")?.textContent || "";
+      const choices = Array.from(document.querySelectorAll("[data-play-choice]")).map((el) => {
+        const r = el.getBoundingClientRect();
+        return { h: Math.round(r.height), right: Math.round(r.right), left: Math.round(r.left) };
+      });
+      const scene = document.querySelector(".play-scene-text")?.getBoundingClientRect();
+      return { scrollX, hint, choices, sceneRight: scene ? Math.round(scene.right) : null, vw: window.innerWidth };
+    })()`);
+
+    check('手机端试玩没有横向溢出', mobilePlay.scrollX <= 1, `溢出 ${mobilePlay.scrollX}px`);
+    check('触屏上不给键盘快捷键提示', !mobilePlay.hint.includes('按 1'), mobilePlay.hint);
+    check('触屏提示改成点击引导', mobilePlay.hint.includes('点'), mobilePlay.hint);
+    const tappable = mobilePlay.choices.length > 0
+      && mobilePlay.choices.every((c) => c.h >= 40 && c.left >= -1 && c.right <= mobilePlay.vw + 1);
+    check('行动按钮在手机上够大且不出屏', tappable, JSON.stringify(mobilePlay.choices));
+    check(
+      '场景文字没有越界',
+      mobilePlay.sceneRight === null || mobilePlay.sceneRight <= mobilePlay.vw + 1,
+      `${mobilePlay.sceneRight} / ${mobilePlay.vw}`
+    );
+
+    // 点一下，确认手机上真的能推进（不是只有键盘能用）
+    const beforeLog = await evaluate(`document.querySelector(".play-log")?.textContent?.length || 0`);
+    await evaluate(`document.querySelector("[data-play-choice]").click()`);
+    await sleep(600);
+    const afterLog = await evaluate(`document.querySelector(".play-log")?.textContent?.length || 0`);
+    check('手机上点选项能推进', afterLog !== beforeLog, `${beforeLog} → ${afterLog}`);
+  }
+
+  // 复原：后面的用例按桌面宽度和键盘交互写
+  await send('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+  await evaluate(`document.querySelector('[data-nav="workbench"]').click()`);
+  await sleep(400);
+}
+
+
 console.log('== 320px 小屏 ==');
 {
   // iPhone SE 一代 / 老安卓是 320 宽，原来 html 的 min-width:360 会强制横向滚动
