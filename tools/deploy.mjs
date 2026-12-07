@@ -28,6 +28,7 @@ import { fileURLToPath } from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const APP = resolve(HERE, '..');
 const DRY_RUN = process.argv.includes('--dry-run');
+const FORCE_RESTART = process.argv.includes('--force');
 
 /**
  * 部署目标：不把主机名写进公开仓库。
@@ -207,6 +208,18 @@ sudo systemctl daemon-reload
 sudo systemctl enable dread-backup.timer >/dev/null 2>&1 || true
 sudo systemctl restart dread-backup.timer
 echo "  ✓ 每日备份定时器已启用（下次：$(systemctl list-timers dread-backup.timer --no-pager 2>/dev/null | sed -n 2p | awk '{print $1, $2, $3}')）"
+
+# 重启前先看是否还有在途后台配图，尽量等它画完再切进程（--force 可跳过等待）
+if [ "${FORCE_RESTART ? '1' : '0'}" != "1" ]; then
+  for i in $(seq 1 18); do
+    qlen=$(curl -sS --max-time 2 http://127.0.0.1:${PORT}/api/health 2>/dev/null | sed -n 's/.*"imageQueueLength":\\([0-9][0-9]*\\).*/\\1/p')
+    if [ -z "$qlen" ] || [ "$qlen" = "0" ]; then
+      break
+    fi
+    echo "  等待在途配图完成（剩余 $qlen 项，第 $i/18 次检查）…"
+    sleep 5
+  done
+fi
 
 sudo systemctl restart ${SERVICE}
 sleep 3

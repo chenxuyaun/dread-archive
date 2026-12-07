@@ -1344,6 +1344,7 @@ const inflightImages = new Map();
 const imageQueue = [];
 const queuedImageKeys = new Set();
 let imageWorkerRunning = false;
+let currentImageJobPromise = null;
 
 function targetKindFor(record, target) {
   if (target.startsWith('entity-')) return record.genre === 'horror' || !record.genre ? '怪物' : '角色/实体';
@@ -1412,10 +1413,12 @@ async function pumpImageQueue() {
       if (!job) continue;
       const key = `${job.caseKey}:${job.target}`;
       try {
-        await executeIllustrateTarget(job);
+        currentImageJobPromise = executeIllustrateTarget(job);
+        await currentImageJobPromise;
       } catch (err) {
         console.error(`[dread] 后台配图队列异常 key=${job.caseKey} target=${job.target}: ${String(err?.message || err).slice(0, 160)}`);
       } finally {
+        currentImageJobPromise = null;
         queuedImageKeys.delete(key);
       }
     }
@@ -1475,6 +1478,36 @@ function resumePendingImages() {
   }
   if (expired) {
     console.log(`[dread] 清理 ${expired} 个过期 pending 配图任务`);
+  }
+}
+
+/** 运行期看门狗：每 2 分钟扫描，清理超过 10 分钟且已不在内存队列/在途请求里的孤儿 pending */
+function sweepStalePendingImages() {
+  const rows = listPendingImages();
+  if (!rows.length) return;
+  const staleCutoff = Date.now() - 10 * 60 * 1000;
+  let cleaned = 0;
+  for (const row of rows) {
+    const qKey = `${row.case_key}:${row.target}`;
+    const flightKey = `${row.user_id}:${row.case_key}:${row.target}`;
+    if (queuedImageKeys.has(qKey) || inflightImages.has(flightKey)) continue;
+    const createdMs = Date.parse(row.created_at || '');
+    if (Number.isFinite(createdMs) && createdMs > staleCutoff) continue;
+    upsertImage({
+      caseKey: row.case_key,
+      target: row.target,
+      kind: row.kind || '场景',
+      label: row.label || row.target,
+      prompt: row.prompt || '',
+      file: null,
+      mime: null,
+      status: 'failed',
+      error: '后台绘制超时中断，可点击重画',
+    });
+    cleaned += 1;
+  }
+  if (cleaned) {
+    console.log(`[dread] 看门狗清理 ${cleaned} 个卡住的 pending 配图任务`);
   }
 }
 
@@ -2618,6 +2651,7 @@ server.listen(CFG.port, process.env.HOST || '127.0.0.1', () => {
   purgeGuests();
   setInterval(purgeGuests, 6 * 3600 * 1000).unref();
   resumePendingImages();
+  setInterval(sweepStalePendingImages, 2 * 60 * 1000).unref();
   console.log(
     `[dread] 监听 ${process.env.HOST || '127.0.0.1'}:${CFG.port} | public=${PUBLIC_DIR} | ` +
       `model=${CFG.model} configured=${Boolean(CFG.key && CFG.endpoint)} ` +
@@ -2650,9 +2684,14 @@ let shuttingDown = false;
 function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
-  console.log(`[dread] 收到 ${signal}，停止接受新连接，等待进行中的请求完成…`);
+  console.log(`[dread] 收到 ${signal}，停止接受新连接，等待进行中的请求与当前配图完成…`);
 
-  server.close(() => {
+  const serverClosed = new Promise((resolve) => server.close(resolve));
+  const imageSettled = currentImageJobPromise
+    ? currentImageJobPromise.catch(() => {})
+    : Promise.resolve();
+
+  Promise.all([serverClosed, imageSettled]).then(() => {
     console.log('[dread] 已关停');
     process.exit(0);
   });
