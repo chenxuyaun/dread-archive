@@ -1158,6 +1158,25 @@ let playRun = null;
 let playStats = null;
 /** 当前副本的最近对局，用于回放 */
 let playHistory = [];
+/** 当前试玩副本已落盘的配图映射（target -> url） */
+let playArtMap = {};
+
+async function loadPlayArt(caseKey) {
+  playArtMap = {};
+  if (!caseKey) return;
+  try {
+    const res = await api(`/api/cases/${encodeURIComponent(caseKey)}/images`);
+    if (currentCaseKey !== caseKey) return;
+    const map = {};
+    for (const item of res.data?.images || []) {
+      if (item.status === "ready") map[item.target] = `/media/${caseKey}/${item.target}`;
+    }
+    playArtMap = map;
+    if (root.dataset.currentView === "play") renderPlay();
+  } catch {
+    /* 拿不到配图不影响纯文字试玩 */
+  }
+}
 /** 回放状态：{ playsItem, choices, step } */
 let replayState = null;
 /** 分享页打开时的 token：让陌生人玩的那局也能记到这份副本上 */
@@ -1624,6 +1643,7 @@ async function startPlay() {
     playHistory = [];
     loadPlayRecord();
   }
+  loadPlayArt(currentCaseKey);
   cancelIllustration();
   renderPlay();
 }
@@ -1736,6 +1756,17 @@ function playView() {
       </div>
       <button class="plain-button" type="button" data-play="back">${icon("arrow")}回到副本</button>
     </header>
+
+    ${(() => {
+      const heroUrl = playArtMap.scene || run.record.sceneUrl || coverImageOf(run.record);
+      const castItems = (run.record.entities || [])
+        .map((entity, idx) => ({ name: entity.name, url: playArtMap["entity-" + idx] }))
+        .filter((item) => item.url);
+      return `<section class="play-visual" aria-label="副本画面">
+        <div class="play-hero"><img src="${esc(heroUrl)}" alt="${esc(run.record.place || "副本")}场景" /><span class="play-hero-place">${esc(run.record.place || "")} · ${esc(run.record.dimension || "")}</span></div>
+        ${castItems.length ? `<div class="play-cast">${castItems.map((c) => `<figure class="play-cast-card"><img src="${esc(c.url)}" alt="${esc(c.name)}" /><figcaption>${esc(c.name)}</figcaption></figure>`).join("")}</div>` : ""}
+      </section>`;
+    })()}
 
     <section class="play-stats" aria-label="资源">
       ${playStatMarkup(playResourceLabels(run.record).sanity, run.sanity, run.sanityMax, "sanity")}
@@ -3378,11 +3409,11 @@ function artMarkup(record) {
     <div class="features-heading"><h3>副本配图</h3><small>ILLUSTRATION${enabled ? "" : " · 未启用"}</small></div>
     ${reason ? `<p class="art-reason">${esc(reason)}</p>` : ""}
     <div class="art-grid">${sceneSlot}${entitySlots}</div>
-    ${
+    <div class="art-actions">${
       enabled
-        ? `<div class="art-actions"><button class="plain-button" type="button" data-action="illustrate">${icon("refresh")}重新生成配图</button><span class="art-progress" id="art-progress"></span></div>`
+        ? `<button class="plain-button" type="button" data-action="illustrate">${icon("refresh")}重新生成配图</button>`
         : ""
-    }
+    }<button class="plain-button" type="button" data-action="download-html">${icon("file")}导出图文档案</button><span class="art-progress" id="art-progress"></span></div>
   </section>`;
 }
 
@@ -3595,29 +3626,40 @@ function casebookView() {
 
   return `${heading("COLLECTION · 02", "副本档案库", isLoggedIn() ? "云端副本按账号隔离保存；本机的收藏与历史仍留在浏览器里。" : "每一次调查都留下痕迹。收藏与生成历史保存在当前浏览器内，换设备或清缓存后不会同步。", side)}
     <p class="library-notice">${icon("lock")}${notice}${isLoggedIn() ? "" : `　<a class="inline-link" href="#account" data-nav="account">去登录</a>`}</p>
+    <div class="library-filters" role="group" aria-label="按题材筛选">
+      <button class="choice-chip is-active" type="button" data-filter-genre="all" aria-pressed="true">全部题材</button>
+      <button class="choice-chip" type="button" data-filter-genre="horror" aria-pressed="false">恐怖怪谈</button>
+      <button class="choice-chip" type="button" data-filter-genre="urban_martial" aria-pressed="false">都市高武</button>
+      <button class="choice-chip" type="button" data-filter-genre="cultivation" aria-pressed="false">修仙玄幻</button>
+    </div>
     <div class="case-grid" id="case-grid">${rows
       .map(
         ({ record, kind, caseKey }) =>
-          `<article class="library-card" data-kind="${kind}" data-case-key="${esc(caseKey || "")}" data-search="${esc([record.title, record.place, record.dimension, record.fear, record.mechanism, record.task].join(" ").toLowerCase())}"><div class="library-image"><img src="${esc(record.sceneUrl || record.image)}" alt="${esc(record.place)}场景" loading="lazy" /><span class="tag ${kind === "preset" ? "" : "wine"}">${esc(record.place)} · ${esc(record.dimension || "现实层")} · ${kindLabel[kind]}</span></div><div class="library-content"><small class="case-id">${esc(record.id)} / RECORD</small><h2>${esc(record.title)}</h2><p>${esc(record.intro)}</p><div class="library-card-foot"><small>${kindNote[kind]} · ${esc(difficultyDisplayLabel(record))}</small><span class="library-actions"><button class="small-link" type="button" data-open="${esc(record.id)}">打开档案</button>${kind === "cloud" ? `<button class="small-link danger" type="button" data-delete-case="${esc(caseKey)}">删除</button>` : ""}</span></div></div></article>`
+          `<article class="library-card" data-kind="${kind}" data-genre="${esc(record.genre || "horror")}" data-case-key="${esc(caseKey || "")}" data-search="${esc([record.title, record.place, record.dimension, record.fear, record.mechanism, record.task, genreProfiles[record.genre]?.name || "恐怖怪谈"].join(" ").toLowerCase())}"><div class="library-image"><img src="${esc(record.sceneUrl || record.image)}" alt="${esc(record.place)}场景" loading="lazy" /><span class="tag ${kind === "preset" ? "" : "wine"}">${esc(genreProfiles[record.genre]?.name || "恐怖怪谈")} · ${esc(record.place)} · ${kindLabel[kind]}</span></div><div class="library-content"><small class="case-id">${esc(record.id)} / RECORD</small><h2>${esc(record.title)}</h2><p>${esc(record.intro)}</p><div class="library-card-foot"><small>${kindNote[kind]} · ${esc(difficultyDisplayLabel(record))}</small><span class="library-actions"><button class="small-link play-quick" type="button" data-quick-play="${esc(record.id)}">试玩</button><button class="small-link" type="button" data-open="${esc(record.id)}">打开档案</button>${kind === "cloud" ? `<button class="small-link danger" type="button" data-delete-case="${esc(caseKey)}">删除</button>` : ""}</span></div></div></article>`
       )
-      .join("")}</div><div class="empty-search" id="empty-search">没有找到匹配的档案。试试其他标题或题材核心。</div>`;
+      .join("")}</div><div class="empty-search" id="empty-search">没有找到匹配的档案。试试其他标题、题材或关键词。</div>`;
 }
 
 const indexEntries = [
-  ["时间与因果", "pulse", "事件按固定间隔重置，收益会在未来某个时刻产生回声。", "用生产记录和账本，追踪被挪走的那一段时间。"],
-  ["记忆与身份", "file", "人物逐渐忘记事实、关系，或开始拥有彼此矛盾的身份。", "把证据留在人物之外：旧物、照片、签名和习惯。"],
-  ["空间与方向", "layers", "路线、边界与地图彼此不一致，熟悉的房间也可能增加。", "观察物资流向与地形变化，寻找稳定的参照物。"],
-  ["生态与生物", "seed", "土壤、植物、动物与天气组成一套持续变化的异常循环。", "找出生态依赖关系，判断谁在维持平衡。"],
-  ["经济与交易", "market", "商品交换会改变记忆、身份或参与者未来的经历。", "核对每一份账目，找到交易价格背后的真实成本。"],
-  ["社会与制度", "book", "所有人都在遵守一套荒诞却自洽的共同制度。", "先弄清利益如何分配，再决定是维持还是打破秩序。"],
-  ["信仰与仪式", "moon", "仪式既是当地人的日常，也可能是异常得以延续的条件。", "分辨仪式的象征含义与它实际改变的东西。"],
-  ["认知与现实", "eye", "同一处现场被不同的人描述成互不相容的版本。", "寻找多个叙述之间仍然稳定的共同细节。"],
+  ["时间与因果", "pulse", "事件按固定间隔重置，收益会在未来某个时刻产生回声。", "用生产记录和账本，追踪被挪走的那一段时间。", { genre: "horror", dimension: "时间夹层", style: "中式恐怖", fear: "时间与因果", place: "旧钟楼" }],
+  ["记忆与身份", "file", "人物逐渐忘记事实、关系，或开始拥有彼此矛盾的身份。", "把证据留在人物之外：旧物、照片、签名和习惯。", { genre: "horror", dimension: "梦境层", style: "日式怪谈", fear: "记忆与身份", place: "旧校区" }],
+  ["空间与方向", "layers", "路线、边界与地图彼此不一致，熟悉的房间也可能增加。", "观察物资流向与地形变化，寻找稳定的参照物。", { genre: "horror", dimension: "镜像层", style: "无限流", fear: "空间与方向", place: "无尽回廊" }],
+  ["生态与生物", "seed", "土壤、植物、动物与天气组成一套持续变化的异常循环。", "找出生态依赖关系，判断谁在维持平衡。", { genre: "horror", dimension: "异界层", style: "克苏鲁", fear: "生态与生物", place: "荒废温室" }],
+  ["经济与交易", "market", "商品交换会改变记忆、身份或参与者未来的经历。", "核对每一份账目，找到交易价格背后的真实成本。", { genre: "horror", dimension: "规则层", style: "中式恐怖", fear: "经济与交易", place: "午夜鬼市" }],
+  ["社会与制度", "book", "所有人都在遵守一套荒诞却自洽的共同制度。", "先弄清利益如何分配，再决定是维持还是打破秩序。", { genre: "horror", dimension: "规则层", style: "无限流", fear: "社会与制度", place: "封闭社区" }],
+  ["信仰与仪式", "moon", "仪式既是当地人的日常，也可能是异常得以延续的条件。", "分辨仪式的象征含义与它实际改变的东西。", { genre: "horror", dimension: "现实层", style: "中式恐怖", fear: "信仰与仪式", place: "红灯老宅" }],
+  ["认知与现实", "eye", "同一处现场被不同的人描述成互不相容的版本。", "寻找多个叙述之间仍然稳定的共同细节。", { genre: "horror", dimension: "镜像层", style: "克苏鲁", fear: "认知与现实", place: "雾中医院" }],
+  ["武道试炼与气血压制", "pulse", "高压实战考核叠加气血阈值规则，越界强冲会引发经脉反噬。", "观察对手起手势与场域刻度，卡在临界点前完成破局。", { genre: "urban_martial", dimension: "武道秘境", style: "热血竞技", fear: "气血与极限压迫", place: "第七号训练场" }],
+  ["都市暗战与异能契约", "layers", "表面是现代都市日常，暗处由武馆、财团与黑市契约维持秩序。", "从交易凭证与监控死角入手，利用势力制衡换取出路。", { genre: "urban_martial", dimension: "现代都市", style: "城市暗战", fear: "组织势力博弈", place: "霓虹地下交易场" }],
+  ["宗门试炼与心魔因果", "moon", "功法运转与门规戒律紧扣因果，一步贪功便会引动心魔反噬。", "先辨明师门规矩与灵气脉络，再决定顺势破境还是藏锋守拙。", { genre: "cultivation", dimension: "宗门洞天", style: "古典仙侠", fear: "心魔与大道因果", place: "云海试剑台" }],
+  ["上古遗境与阵法残篇", "seed", "残破古阵仍在按上古节律运转，灵脉潮汐决定生门与死门。", "对照碑文残缺与器物共鸣，避开杀阵锋芒夺取传承。", { genre: "cultivation", dimension: "上古遗境", style: "东方玄幻", fear: "灵脉异变与古阵", place: "断碑古遗迹" }],
 ];
 
 function rulesView() {
-  return `${heading("INDEX · 03", "规则索引", "副本之间至少改变两个核心维度。让题材核心参与世界运转，并真实影响行动、代价与结局。", `<div class="record-count"><small>机制分类</small><strong>08 / INDEX</strong></div>`)}
-    <div class="index-grid">${indexEntries.map(([name, glyph, desc, example], index) => `<article class="index-card"><div class="index-card-top"><span class="index-glyph">${icon(glyph)}</span><code>0${index + 1} / MECHANISM</code></div><h2>${name}</h2><p>${desc}</p><span class="index-example">${example}</span></article>`).join("")}</div>
-    <section class="matrix-band"><div><h2>差异化检索</h2><p>搭配场景、任务与叙事方式，避开重复的解谜路径。</p></div><div class="matrix-chips"><span>场景：村庄 / 城市 / 农场 / 医院</span><span>任务：调查 / 交易 / 救援 / 建设</span><span>叙事：账本 / 环境 / 口述 / 日记</span><span>选择：维持 / 揭露 / 交换 / 离开</span></div></section>`;
+  const genreBadge = { horror: "恐怖怪谈", urban_martial: "都市高武", cultivation: "修仙玄幻" };
+  return `${heading("INDEX · 03", "副本图鉴与灵感库", "挑一条感兴趣的机制，一键带入工作台预填题材、维度与风格，直接生成新副本。", `<div class="record-count"><small>机制分类</small><strong>${String(indexEntries.length).padStart(2, "0")} / INDEX</strong></div>`)}
+    <div class="index-grid">${indexEntries.map(([name, glyph, desc, example, preset], index) => `<article class="index-card"><div class="index-card-top"><span class="index-glyph">${icon(glyph)}</span><code>${String(index + 1).padStart(2, "0")} · ${genreBadge[preset.genre] || "通用"}</code></div><h2>${name}</h2><p>${desc}</p><span class="index-example">${example}</span><div class="index-card-foot"><button class="small-link use-mechanism" type="button" data-use-index="${index}">用此机制生成 →</button></div></article>`).join("")}</div>
+    <section class="matrix-band"><div><h2>差异化组合</h2><p>搭配场景、任务与题材核心，避开重复路径。</p></div><div class="matrix-chips"><span>恐怖怪谈：现实 / 镜像 / 梦境 / 规则</span><span>都市高武：现代都市 / 武道秘境</span><span>修仙玄幻：凡俗界 / 宗门洞天 / 上古遗境</span><span>叙事：账本 / 契约 / 碑文 / 试炼</span></div></section>`;
 }
 
 function guideView() {
@@ -4339,6 +4381,81 @@ function downloadCurrentRecord(format = "md") {
   showToast(`已导出 ${name}`);
 }
 
+async function fetchAsDataUrl(url) {
+  if (!url) return "";
+  try {
+    const res = await fetch(url, { credentials: "same-origin" });
+    if (!res.ok) return "";
+    const blob = await res.blob();
+    return await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(typeof reader.result === "string" ? reader.result : "");
+      reader.onerror = () => resolve("");
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return "";
+  }
+}
+
+/** 导出带内嵌配图的独立离线 HTML 档案卡，双击即可离线阅读或发到群里分享 */
+async function exportCurrentRecordHtml() {
+  const record = currentRecord;
+  if (!record) return;
+  showToast("正在打包图文档案…");
+  const artUrls = {};
+  if (currentCaseKey) {
+    try {
+      const res = await api(`/api/cases/${encodeURIComponent(currentCaseKey)}/images`);
+      for (const item of res.data?.images || []) {
+        if (item.status === "ready") artUrls[item.target] = `/media/${currentCaseKey}/${item.target}`;
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  const coverSrc = await fetchAsDataUrl(artUrls.scene || record.sceneUrl || coverImageOf(record));
+  const entities = Array.isArray(record.entities) ? record.entities : [];
+  const entityDataUrls = await Promise.all(entities.map((_, i) => fetchAsDataUrl(artUrls["entity-" + i])));
+  const genreName = genreProfiles[record.genre]?.name || "恐怖怪谈";
+  const entityTitle = record.genre === "urban_martial" ? "关键人物与强敌" : record.genre === "cultivation" ? "关键人物与灵物" : "诡异实体";
+  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(record.title)} · 歧路档案</title><style>
+body{margin:0;background:#0c0a0d;color:#e7ddd9;font:15px/1.75 "Noto Serif SC","Songti SC",serif;padding:24px 16px}
+.card{max-width:860px;margin:0 auto;border:1px solid rgba(176,72,76,.45);background:#141014;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+.hero{position:relative;aspect-ratio:16/9;background:#1c1517;overflow:hidden}
+.hero img{width:100%;height:100%;object-fit:cover;display:block}
+.hero-cap{position:absolute;inset:auto 0 0;padding:24px;background:linear-gradient(0deg,rgba(12,10,13,.94),transparent)}
+.hero-cap h1{margin:6px 0 0;font-size:28px;color:#fff2ec}
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px}
+.tag{padding:2px 8px;border:1px solid rgba(180,108,110,.45);font-size:12px;color:#e2c6c3;background:rgba(48,18,24,.55)}
+.body{padding:24px}
+h2{margin:24px 0 10px;padding-bottom:6px;border-bottom:1px solid rgba(156,92,96,.3);font-size:17px;color:#f0c4bc}
+ol{padding-left:20px}li{margin:6px 0}
+.entities{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+.entity{border:1px solid rgba(140,86,90,.35);background:#1b151a;overflow:hidden}
+.entity img{width:100%;aspect-ratio:4/3;object-fit:cover;display:block}
+.entity-copy{padding:12px}.entity-copy p{margin:4px 0;font-size:13px;color:#cabab8}
+.endings{display:grid;gap:10px}.ending{padding:12px 14px;border:1px solid rgba(140,86,90,.35);background:#191418}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:16px}
+.box{padding:12px 14px;border:1px solid rgba(140,86,90,.32);background:#181317}
+.foot{padding:14px 24px;border-top:1px solid rgba(140,86,90,.25);font-size:12px;color:#998887;display:flex;justify-content:space-between}
+</style></head><body><article class="card">
+${coverSrc ? `<div class="hero"><img src="${coverSrc}" alt="${esc(record.place)}"><div class="hero-cap"><small>${esc(record.id)} · ${esc(record.place)} · ${esc(record.dimension || "")}</small><h1>${esc(record.title)}</h1></div></div>` : `<div class="body"><h1>${esc(record.title)}</h1></div>`}
+<div class="body">
+<div class="tags"><span class="tag">${esc(genreName)}</span><span class="tag">${esc(record.type || "")}</span><span class="tag">${esc(record.size || "")}</span><span class="tag">${esc(difficultyDisplayLabel(record))}</span><span class="tag">${esc(record.style || "")}</span></div>
+<p>${esc(record.intro)}</p>
+<h2>行动目标</h2><p>${esc(record.task)}</p>
+<h2>运行机制与真相</h2><p><strong>核心：</strong>${esc(record.fear)} — ${esc(record.mechanism)}</p><p><strong>真相：</strong>${esc(record.truth)}</p>
+<h2>入场须知</h2><ol>${(record.rules || []).map((r) => `<li>${esc(r)}</li>`).join("")}</ol>
+${entities.length ? `<h2>${entityTitle}</h2><div class="entities">${entities.map((e, i) => `<div class="entity">${entityDataUrls[i] ? `<img src="${entityDataUrls[i]}" alt="${esc(e.name)}">` : ""}<div class="entity-copy"><strong>${esc(e.name)}</strong>${e.form ? `<p>形态：${esc(e.form)}</p>` : ""}${e.behavior ? `<p>行为：${esc(e.behavior)}</p>` : ""}${e.tell ? `<p>破绽：${esc(e.tell)}</p>` : ""}</div></div>`).join("")}</div>` : ""}
+${(record.keyChoices || []).length ? `<h2>关键抉择</h2><ul>${record.keyChoices.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}
+${(record.endings || []).length ? `<h2>结局分支</h2><div class="endings">${record.endings.map((e, i) => `<div class="ending"><strong>END 0${i + 1} · ${esc(e.title)}</strong><p><small>条件：${esc(e.condition || "")}</small></p><p>${esc(e.text || "")}</p></div>`).join("")}</div>` : ""}
+<div class="grid2"><div class="box"><strong>副本遗产</strong><p>${esc(record.reward)}</p></div><div class="box"><strong>副本代价</strong><p>${esc(record.cost)}</p></div></div>
+</div><footer class="foot"><span>歧路档案 · THE DREAD ARCHIVE</span><span>${esc(record.id)}</span></footer></article></body></html>`;
+  const name = downloadText(html, `${record.title || "副本"}-图文档案.html`, "text/html;charset=utf-8");
+  showToast(`已导出 ${name}`);
+}
+
 
 /**
  * 账号页的两个危险/重要动作。
@@ -4560,16 +4677,43 @@ function bindCasebook() {
     })
   );
   const search = document.querySelector("#case-search");
-  if (search) search.addEventListener("input", () => {
-    const query = search.value.trim().toLowerCase();
+  let activeGenre = "all";
+  const applyCaseFilters = () => {
+    const query = (search?.value || "").trim().toLowerCase();
     let visible = 0;
     document.querySelectorAll(".library-card").forEach((card) => {
-      const match = card.dataset.search.includes(query);
+      const matchText = !query || card.dataset.search.includes(query);
+      const matchGenre = activeGenre === "all" || (card.dataset.genre || "horror") === activeGenre;
+      const match = matchText && matchGenre;
       card.hidden = !match;
       if (match) visible += 1;
     });
-    document.querySelector("#empty-search").classList.toggle("is-visible", visible === 0);
-  });
+    document.querySelector("#empty-search")?.classList.toggle("is-visible", visible === 0);
+  };
+  if (search) search.addEventListener("input", applyCaseFilters);
+  document.querySelectorAll("[data-filter-genre]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      activeGenre = btn.dataset.filterGenre || "all";
+      document.querySelectorAll("[data-filter-genre]").forEach((b) => {
+        const on = b === btn;
+        b.classList.toggle("is-active", on);
+        b.setAttribute("aria-pressed", String(on));
+      });
+      applyCaseFilters();
+    })
+  );
+  document.querySelectorAll("[data-quick-play]").forEach((button) =>
+    button.addEventListener("click", () => {
+      const target = libraryRecords().find((row) => row.record.id === button.dataset.quickPlay);
+      const record = target?.record;
+      if (!record) return;
+      currentRecord = structuredClone(record);
+      currentCaseKey = target.caseKey || null;
+      currentSettings = settingsFromRecord(record);
+      playRun = null;
+      startPlay();
+    })
+  );
   document.querySelectorAll("[data-open]").forEach((button) => button.addEventListener("click", () => {
     // 必须从 libraryRecords() 里找：档案库现在有云端、收藏、生成历史、预设样例四种来源，
     // 只查 records + 收藏会让「生成历史」里的档案点不开（静默失败）。
@@ -4683,6 +4827,35 @@ root.addEventListener("click", (event) => {
   if (illustrateAll) {
     event.preventDefault();
     illustrateCurrent({ force: true });
+    return;
+  }
+  const dlHtml = event.target.closest('[data-action="download-html"]');
+  if (dlHtml) {
+    event.preventDefault();
+    exportCurrentRecordHtml();
+    return;
+  }
+  const useIndex = event.target.closest("[data-use-index]");
+  if (useIndex) {
+    event.preventDefault();
+    const entry = indexEntries[Number(useIndex.dataset.useIndex)];
+    if (entry && entry[4]) {
+      const preset = entry[4];
+      const profile = genreProfiles[preset.genre] || genreProfiles.horror;
+      currentCaseKey = null;
+      currentSettings = {
+        ...currentSettings,
+        genre: preset.genre,
+        dimension: preset.dimension || profile.defaultDimension,
+        style: preset.style || profile.styles[0],
+        fear: preset.fear || profile.fears[0],
+        place: preset.place || profile.places[0],
+        type: [profile.types[0]],
+        task: profile.tasks[0],
+      };
+      renderView("workbench");
+      showToast(`已带入「${entry[0]}」设定，可直接点开始生成。`);
+    }
     return;
   }
   const redo = event.target.closest("[data-redo]");
