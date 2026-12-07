@@ -1645,6 +1645,38 @@ function loadPlaySnapshot(record) {
   }
 }
 
+/** V3.0 跨周目世界记忆缓存与当前交涉中的 NPC */
+let playWorldMemory = null;
+let activeNpcChat = null;
+
+function worldScopeKey(record) {
+  return currentCaseKey || record?.id || record?.title || "default";
+}
+
+async function fetchWorldMemory(record) {
+  try {
+    const res = await api(`/api/world-state?scope=${encodeURIComponent(worldScopeKey(record))}`);
+    return res?.ok && res.data?.ok ? res.data.state || null : null;
+  } catch {
+    return null;
+  }
+}
+
+async function persistWorldMemory(run) {
+  if (!run || !playEngine?.extractWorldMemorySnapshot || run.__worldSaved) return;
+  run.__worldSaved = true;
+  const nextMem = playEngine.extractWorldMemorySnapshot(run, playWorldMemory);
+  playWorldMemory = nextMem;
+  try {
+    await api("/api/world-state", {
+      method: "PUT",
+      body: { scope: worldScopeKey(run.record), state: nextMem },
+    });
+  } catch {
+    /* 离线或未登录时保留内存态 */
+  }
+}
+
 /** 懒加载引擎：不进首屏包，点「试玩」才拉 */
 async function startPlay() {
   if (!playRun || playRun.record !== currentRecord) {
@@ -1654,14 +1686,16 @@ async function startPlay() {
       showToast("试玩模块加载失败，请刷新重试。");
       return;
     }
+    activeNpcChat = null;
+    playWorldMemory = await fetchWorldMemory(currentRecord);
     // 有中途存档就接着上次的进度（同一份副本、同一个浏览器）
     const snapshot = loadPlaySnapshot(currentRecord);
     if (snapshot) {
       playRun = playEngine.replayToStep(currentRecord, snapshot.choices, snapshot.choices.length);
-      if (playRun.status === "ended") playRun = playEngine.createRun(currentRecord);
+      if (playRun.status === "ended") playRun = playEngine.createRun(currentRecord, { worldMemory: playWorldMemory });
       else showToast(`接着上次的进度：第 ${playRun.turn + 1} 回合。`);
     } else {
-      playRun = playEngine.createRun(currentRecord);
+      playRun = playEngine.createRun(currentRecord, { worldMemory: playWorldMemory });
     }
     playStats = null;
     playHistory = [];
@@ -1798,6 +1832,8 @@ function playView() {
       ${playStatMarkup(playResourceLabels(run.record).clue, run.clue, run.clueMax, "clue")}
     </section>
 
+    ${playWorldHudMarkup(run)}
+
     ${
       run.status === "playing"
         ? `<p class="play-target">${playTargetText() ? esc(playTargetText()) : "第一次玩这份副本 —— 打完会记进战绩册。"}</p>`
@@ -1881,13 +1917,134 @@ function renderPlay() {
   crumb.textContent = `试玩 · ${playRun.record.title || ""}`;
   document.querySelectorAll("[data-nav]").forEach((button) => button.classList.remove("is-active"));
   bindPlay();
-  // 结算了就记一局（只记一次；失败同样要记）
-  if (playRun.status === "ended") savePlayRun(playRun);
+  // 结算了就记一局，并持久化 V3.0 跨周目世界记忆
+  if (playRun.status === "ended") {
+    savePlayRun(playRun);
+    persistWorldMemory(playRun);
+  }
+}
+
+function playWorldHudMarkup(run) {
+  const w = run?.world;
+  if (!w) return "";
+  const standingPct = Math.max(0, Math.min(100, Math.round(((w.faction?.standing ?? 0) + 100) / 2)));
+  return `<section class="world-hud" id="world-hud" aria-label="V3 动态世界推演">
+    <div class="world-hud-top">
+      <div class="world-clock">
+        <span class="world-badge">第 ${w.runCount || 1} 周目</span>
+        <strong>${esc(w.clock?.phaseLabel || "初始阶段")} · ${esc(w.clock?.phaseTitle || "踏入现场")}</strong>
+        <small>世界张力 ${w.clock?.tension ?? 15}%</small>
+      </div>
+      <div class="world-faction">
+        <span>${esc(w.faction?.name || "场域秩序")}：<b>${esc(w.faction?.label || "中立")}</b>（${w.faction?.standing >= 0 ? `+${w.faction.standing}` : w.faction?.standing || 0}）</span>
+        <span class="world-faction-bar"><i style="width:${standingPct}%"></i></span>
+        ${(w.runCount || 1) > 1 || w.npcs?.some((n) => n.memories?.length) ? `<button class="small-link" type="button" data-world-action="reset">重置周目记忆</button>` : ""}
+      </div>
+    </div>
+    <div class="world-npc-grid">${(w.npcs || [])
+      .map(
+        (npc) => `<article class="world-npc-card" data-attitude="${esc(npc.attitude)}">
+          <div class="world-npc-head">
+            <strong>${esc(npc.name)}</strong>
+            <span class="world-att-pill">${esc(npc.attitude)} · ${npc.affinity >= 0 ? `+${npc.affinity}` : npc.affinity}</span>
+          </div>
+          <p class="world-npc-memo">${npc.memories?.length ? `记忆：${esc(npc.memories[npc.memories.length - 1])}` : "尚未与你建立过往记忆"}</p>
+          ${run.status === "playing" ? `<button class="plain-button world-talk-btn" type="button" data-npc-talk="${esc(npc.name)}">${activeNpcChat === npc.name ? "收起交涉" : "与 TA 交涉"}</button>` : ""}
+        </article>`
+      )
+      .join("")}</div>
+    ${
+      activeNpcChat && run.status === "playing"
+        ? `<div class="world-npc-chat" id="world-npc-chat">
+          <div class="world-chat-head"><strong>正在与「${esc(activeNpcChat)}」交涉</strong><small>对方会依据当前态度、好感与跨周目记忆回应</small></div>
+          <div class="world-chat-quick">
+            <button class="choice-chip" type="button" data-npc-quick="表明善意，询问这里需要遵守的规矩">表明善意</button>
+            <button class="choice-chip" type="button" data-npc-quick="试探对方破绽，追问异常的真正源头">试探破绽</button>
+            <button class="choice-chip" type="button" data-npc-quick="提出合作与交易，交换关键线索">提出交易</button>
+          </div>
+          <div class="world-chat-row">
+            <input class="control" id="npc-chat-input" maxlength="180" placeholder="输入你想对 TA 说的话或试探行动…" />
+            <button class="primary-button" type="button" data-world-action="send-npc">发送交涉</button>
+          </div>
+          <p class="v2-loading" id="npc-chat-status" hidden></p>
+        </div>`
+        : ""
+    }
+  </section>`;
 }
 
 function bindPlay() {
   // 用委托实现，重渲染后依然有效
   root.onclick = (event) => {
+    const npcTalk = event.target.closest("[data-npc-talk]");
+    if (npcTalk) {
+      const target = npcTalk.dataset.npcTalk;
+      activeNpcChat = activeNpcChat === target ? null : target;
+      renderPlay();
+      return;
+    }
+    const npcQuick = event.target.closest("[data-npc-quick]");
+    if (npcQuick) {
+      const input = document.querySelector("#npc-chat-input");
+      if (input) input.value = npcQuick.dataset.npcQuick || "";
+      return;
+    }
+    const worldAct = event.target.closest("[data-world-action]");
+    if (worldAct) {
+      const act = worldAct.dataset.worldAction;
+      if (act === "reset") {
+        api(`/api/world-state?scope=${encodeURIComponent(worldScopeKey(playRun.record))}`, { method: "DELETE" }).catch(() => {});
+        playWorldMemory = null;
+        activeNpcChat = null;
+        playRun = playEngine.createRun(playRun.record);
+        savePlaySnapshot(playRun);
+        renderPlay();
+        showToast("已重置该副本的跨周目世界记忆，回到第 1 周目。");
+        return;
+      }
+      if (act === "send-npc" && activeNpcChat && playRun?.status === "playing") {
+        const input = document.querySelector("#npc-chat-input");
+        const status = document.querySelector("#npc-chat-status");
+        const msg = input?.value?.trim() || "";
+        if (!msg) {
+          showToast("先输入你想说的话，或点上方快捷交涉。");
+          return;
+        }
+        const npcState = playRun.world?.npcs?.find((n) => n.name === activeNpcChat);
+        worldAct.disabled = true;
+        if (status) {
+          status.hidden = false;
+          status.textContent = `正在等待「${activeNpcChat}」回应…`;
+        }
+        api("/api/play/npc-interact", {
+          method: "POST",
+          body: {
+            record: playRun.record,
+            npcState,
+            worldClock: playRun.world?.clock,
+            faction: playRun.world?.faction,
+            message: msg,
+          },
+        })
+          .then((res) => {
+            const d = res?.data;
+            if (!res?.ok || !d?.ok) {
+              if (status) status.textContent = d?.message || "交涉未能完成，请重试。";
+              return;
+            }
+            playRun = playEngine.applyNpcInteraction(playRun, activeNpcChat, d);
+            renderPlay();
+            showToast(d.clueHint ? `交涉成功 · 获得暗示：${d.clueHint}` : `「${activeNpcChat}」已回应并记住了这次交涉。`);
+          })
+          .catch(() => {
+            if (status) status.textContent = "网络异常，交涉未完成。";
+          })
+          .finally(() => {
+            worldAct.disabled = false;
+          });
+        return;
+      }
+    }
     const actionButton = event.target.closest("[data-play-choice]");
     if (actionButton) {
       playRun = playEngine.applyChoice(playRun, actionButton.dataset.playChoice);
@@ -1904,7 +2061,8 @@ function bindPlay() {
     const control = event.target.closest("[data-play]");
     if (!control) return;
     if (control.dataset.play === "restart") {
-      playRun = playEngine.createRun(playRun.record);
+      activeNpcChat = null;
+      playRun = playEngine.createRun(playRun.record, { worldMemory: playWorldMemory });
       savePlaySnapshot(playRun); // 重开等于把旧存档覆盖成新局
       renderPlay();
     } else if (control.dataset.play === "share-result") {

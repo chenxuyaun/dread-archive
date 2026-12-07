@@ -103,6 +103,15 @@ CREATE TABLE IF NOT EXISTS shares (
 );
 CREATE INDEX IF NOT EXISTS idx_shares_case ON shares(case_key);
 
+/* V3.0 跨周目动态世界记忆：按用户 × 副本（或样例编号）隔离保存 NPC 记忆、态度与势力好感度。 */
+CREATE TABLE IF NOT EXISTS world_states (
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  scope_key  TEXT NOT NULL,
+  state_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, scope_key)
+);
+
 /* 对局记录。
    存的是"选择序列 + 结算结果"：引擎是确定性的，有序列就能原样回放。
    case_key 可空 —— 游客或者在本地样例上试玩时没有服务端副本。 */
@@ -1412,6 +1421,7 @@ export function adoptGuestData(guestUserId, targetUserId) {
     const cases = d.prepare('UPDATE cases SET user_id = ? WHERE user_id = ?').run(targetUserId, guestUserId).changes;
     const shares = d.prepare('UPDATE shares SET user_id = ? WHERE user_id = ?').run(targetUserId, guestUserId).changes;
     const plays = d.prepare('UPDATE plays SET user_id = ? WHERE user_id = ?').run(targetUserId, guestUserId).changes;
+    d.prepare('UPDATE OR IGNORE world_states SET user_id = ? WHERE user_id = ?').run(targetUserId, guestUserId);
     d.prepare('DELETE FROM users WHERE id = ?').run(guestUserId);
     d.exec('COMMIT');
     return { cases, shares, plays };
@@ -1423,6 +1433,42 @@ export function adoptGuestData(guestUserId, targetUserId) {
     }
     throw err;
   }
+}
+
+/* ─────────────────────────────────────── V3.0 跨周目世界记忆 ───────── */
+
+export function getWorldState(userId, scopeKey) {
+  if (!userId || !scopeKey) return null;
+  const row = getDb()
+    .prepare('SELECT state_json, updated_at FROM world_states WHERE user_id = ? AND scope_key = ?')
+    .get(userId, String(scopeKey).slice(0, 80));
+  if (!row) return null;
+  try {
+    return { ...JSON.parse(row.state_json), updatedAt: row.updated_at };
+  } catch {
+    return null;
+  }
+}
+
+export function saveWorldState(userId, scopeKey, state) {
+  if (!userId || !scopeKey || !state || typeof state !== 'object') return false;
+  const now = new Date().toISOString();
+  const payload = JSON.stringify(state).slice(0, 16_000);
+  getDb()
+    .prepare(
+      `INSERT INTO world_states (user_id, scope_key, state_json, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(user_id, scope_key) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at`
+    )
+    .run(userId, String(scopeKey).slice(0, 80), payload, now);
+  return true;
+}
+
+export function resetWorldState(userId, scopeKey) {
+  if (!userId || !scopeKey) return 0;
+  return getDb()
+    .prepare('DELETE FROM world_states WHERE user_id = ? AND scope_key = ?')
+    .run(userId, String(scopeKey).slice(0, 80)).changes;
 }
 
 

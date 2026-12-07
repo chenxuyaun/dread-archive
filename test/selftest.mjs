@@ -20,7 +20,7 @@ import {
   difficultyForGenre,
   imageForPlace,
 } from '../server/catalog.mjs';
-import { buildUserPrompt, SYSTEM_PROMPT, systemPromptFor, buildSectionRegeneratePrompt, buildAiReviewPrompt, REGENERATE_SECTIONS } from '../server/prompt.mjs';
+import { buildUserPrompt, SYSTEM_PROMPT, systemPromptFor, buildSectionRegeneratePrompt, buildAiReviewPrompt, buildNpcInteractPrompt, REGENERATE_SECTIONS } from '../server/prompt.mjs';
 import { extractJson, stripLeadingIndex, findMirroredRules, validateRecord, makeCaseId, salvageRecord, contentWarnings } from '../server/validate.mjs';
 import { auditCaseRecord, deriveCaseStructureV2, extractWorldVault } from '../src/case-auditor.mjs';
 import * as playEngine from '../src/play-engine.mjs';
@@ -729,6 +729,20 @@ console.log('== V2 质量审查、4 角色模拟通关、结构派生与世界�
   check('单模块重生成提示词含目标模块与创作者指令', Object.keys(REGENERATE_SECTIONS).length === 5 && secPrompt.system.includes('核心入场规则') && secPrompt.user.includes('让规则更隐晦'));
   const revPrompt = buildAiReviewPrompt(goodRaw, report);
   check('独立 AI 审查 Agent 提示词含 5 维评分与模拟通关摘要', revPrompt.system.includes('规则合理性') && revPrompt.system.includes('创意独特性') && revPrompt.user.includes('普通探索型'));
+
+  // V3.0 动态世界时钟、NPC 记忆与跨周目继承
+  let wRun = playEngine.createRun(goodRaw);
+  check('V3 开局初始化世界时钟、势力好感与 NPC 状态', wRun.world?.runCount === 1 && wRun.world?.clock?.phaseIndex === 0 && wRun.world?.npcs?.length === 2);
+  wRun = playEngine.applyChoice(wRun, 'observe');
+  wRun = playEngine.applyChoice(wRun, 'observe');
+  check('V3 回合推进触发世界时钟阶段切换与 NPC 好感记录', wRun.world.clock.phaseIndex >= 1 && wRun.world.npcs[0].memories.length >= 1 && wRun.world.faction.standing > 0);
+  wRun = playEngine.applyNpcInteraction(wRun, '值夜人', { reply: '他微微颔首。', attitudeDelta: 12, memorySnippet: '玩家主动示好', clueHint: '留意影子的延迟' });
+  check('V3 NPC 实时交涉更新态度、记忆并可奖励线索', wRun.world.npcs[0].affinity >= 12 && wRun.world.npcs[0].interactions === 1 && wRun.world.npcs[0].memories.includes('玩家主动示好'));
+  const snap = playEngine.extractWorldMemorySnapshot(wRun, null);
+  const run2 = playEngine.createRun(goodRaw, { worldMemory: snap });
+  check('V3 第 2 周目继承 NPC 记忆并写入开局回调日志', run2.world.runCount === 2 && run2.world.npcs[0].memories.includes('玩家主动示好') && run2.log.some((l) => l.kind === 'memory'));
+  const npcPrompt = buildNpcInteractPrompt(goodRaw, run2.world.npcs[0], run2.world.clock, run2.world.faction, '表明善意');
+  check('V3 NPC 神经符号交涉提示词注入硬性态度与跨周目记忆', npcPrompt.user.includes('硬性状态') && npcPrompt.user.includes('玩家主动示好'));
 }
 
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);

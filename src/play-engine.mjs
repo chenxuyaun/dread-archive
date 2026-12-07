@@ -131,6 +131,7 @@ export function createRun(record, options = {}) {
   const difficultyById = { mild: '微恐', thriller: '惊悚', gloomy: '阴沉', nightmare: '极致' };
   const startSanity = DIFFICULTY_SANITY[difficulty] || DIFFICULTY_SANITY[difficultyById[record?.difficultyId]] || DIFFICULTY_SANITY['微恐'];
 
+  const world = initWorldState(record, options.worldMemory || null);
   const run = {
     record,
     turn: 0,
@@ -151,10 +152,208 @@ export function createRun(record, options = {}) {
     cost: 0,
     // 照做过几条规矩：每次成功的"守规矩"吃掉一条，从记录的规则里按顺序取
     ruleCursor: 0,
+    // V3.0 动态世界推演状态：世界时钟、NPC 记忆与态度、势力好感度
+    world,
   };
   const terms = playTerms(record);
   run.log.push({ kind: 'start', text: `你踏进「${record?.title || '副本'}」。${terms.sanity} ${startSanity}，时间 ${run.time}。` });
+  if (world.runCount > 1) {
+    const remembering = world.npcs.filter((n) => n.memories.length > 0);
+    const memoHint = remembering.length
+      ? `${remembering[0].name}仍记得上一周目的事：「${remembering[0].memories[remembering[0].memories.length - 1]}」`
+      : `世界保留了你前 ${world.runCount - 1} 次推演的余波。`;
+    run.log.push({ kind: 'memory', text: `第 ${world.runCount} 周目 · ${memoHint}` });
+  }
   return run;
+}
+
+const DEFAULT_PHASES = [
+  { phase: '初始阶段', title: '踏入现场' },
+  { phase: '第一阶段', title: '异常初现' },
+  { phase: '第二阶段', title: '实体介入' },
+  { phase: '第三阶段', title: '规则冲突' },
+  { phase: '最终阶段', title: '终局逼近' },
+];
+
+function attitudeForAffinity(score) {
+  if (score >= 35) return '信任';
+  if (score >= 10) return '友善';
+  if (score <= -35) return '敌对';
+  if (score <= -10) return '警惕';
+  return '中立';
+}
+
+function factionLabelFor(standing) {
+  if (standing >= 40) return '结盟';
+  if (standing >= 15) return '友善';
+  if (standing <= -40) return '敌视';
+  if (standing <= -15) return '冷淡';
+  return '中立';
+}
+
+function factionNameFor(genre) {
+  if (genre === 'urban_martial') return '城市防线与武道协会';
+  if (genre === 'cultivation') return '宗门秩序与灵脉气运';
+  return '场域秩序与留存意识';
+}
+
+function initWorldState(record, prevMemory) {
+  const phases = Array.isArray(record?.timeline) && record.timeline.length >= 2
+    ? record.timeline.map((t, i) => ({ phase: t.phase || `第${i + 1}阶段`, title: t.title || '局势推进', event: t.event || '' }))
+    : DEFAULT_PHASES;
+  const prevNpcs = prevMemory && typeof prevMemory.npcs === 'object' ? prevMemory.npcs : {};
+  const rawEntities = Array.isArray(record?.entities) && record.entities.length
+    ? record.entities
+    : [{ name: '场域守望者', form: '隐于暗处', behavior: '注视一切越界者', tell: '只在规则被触动时现身' }];
+
+  const npcs = rawEntities.slice(0, 6).map((e) => {
+    const name = String(e?.name || '无名实体').trim();
+    const prev = prevNpcs[name];
+    // 跨周目保留 75% 好感惯性，避免完全重置也避免永久锁死
+    const affinity = prev ? clamp(Math.round(Number(prev.affinity || 0) * 0.75), -100, 100) : 0;
+    const memories = Array.isArray(prev?.memories) ? prev.memories.slice(-5).map(String) : [];
+    return {
+      name,
+      role: String(e?.form || '').slice(0, 32),
+      tell: String(e?.tell || '').slice(0, 60),
+      affinity,
+      attitude: attitudeForAffinity(affinity),
+      memories,
+      interactions: Number(prev?.interactions || 0),
+    };
+  });
+
+  const prevStanding = Number(prevMemory?.factionStanding || 0);
+  const standing = clamp(Math.round(prevStanding * 0.8), -100, 100);
+  return {
+    runCount: Math.max(1, Number(prevMemory?.runCount || 0) + 1),
+    clock: {
+      phaseIndex: 0,
+      phaseLabel: phases[0].phase,
+      phaseTitle: phases[0].title,
+      totalPhases: phases.length,
+      tension: 15,
+      phases,
+    },
+    faction: {
+      name: factionNameFor(record?.genre),
+      standing,
+      label: factionLabelFor(standing),
+    },
+    npcs,
+    unlockedEndings: Array.isArray(prevMemory?.unlockedEndings) ? prevMemory.unlockedEndings.slice(0, 12) : [],
+  };
+}
+
+function advanceWorldOnTurn(world, actionId, turn) {
+  if (!world) return { world: null, phaseEvent: null };
+  const phases = world.clock?.phases || DEFAULT_PHASES;
+  const nextIdx = Math.min(phases.length - 1, Math.floor(turn / 2));
+  const crossed = nextIdx > (world.clock?.phaseIndex ?? 0);
+  const aggressive = actionId === 'force' || actionId === 'bold';
+  const careful = actionId === 'observe' || actionId === 'follow' || actionId === 'careful';
+
+  const tensionDelta = aggressive ? 14 : careful ? 5 : 8;
+  const nextTension = clamp((world.clock?.tension || 15) + tensionDelta, 0, 100);
+  const standingDelta = aggressive ? -8 : careful ? 6 : 2;
+  const nextStanding = clamp((world.faction?.standing || 0) + standingDelta, -100, 100);
+
+  const activeNpcIdx = world.npcs.length ? (turn - 1) % world.npcs.length : -1;
+  const npcs = world.npcs.map((npc, idx) => {
+    if (idx !== activeNpcIdx) return npc;
+    const delta = aggressive ? -10 : careful ? 7 : 3;
+    const affinity = clamp(npc.affinity + delta, -100, 100);
+    const memo = aggressive
+      ? `第 ${turn} 回合强行试探边界，引起戒备`
+      : careful
+        ? `第 ${turn} 回合守住规矩并仔细观察`
+        : `第 ${turn} 回合与你短暂交锋`;
+    const memories = [...npc.memories, memo].slice(-5);
+    return { ...npc, affinity, attitude: attitudeForAffinity(affinity), memories };
+  });
+
+  const nextWorld = {
+    ...world,
+    clock: {
+      ...world.clock,
+      phaseIndex: nextIdx,
+      phaseLabel: phases[nextIdx].phase,
+      phaseTitle: phases[nextIdx].title,
+      tension: nextTension,
+    },
+    faction: {
+      ...world.faction,
+      standing: nextStanding,
+      label: factionLabelFor(nextStanding),
+    },
+    npcs,
+  };
+  const phaseEvent = crossed
+    ? `世界时钟推进至【${phases[nextIdx].phase} · ${phases[nextIdx].title}】${phases[nextIdx].event ? `：${phases[nextIdx].event}` : ''}`
+    : null;
+  return { world: nextWorld, phaseEvent };
+}
+
+/** V3.0：把实时 NPC 交涉的结果确定性地写回 run.world，不破坏主回合流程 */
+export function applyNpcInteraction(run, npcName, { reply = '', attitudeDelta = 0, memorySnippet = '', clueHint = '' } = {}) {
+  if (!run || !run.world) return run;
+  const delta = clamp(Math.round(Number(attitudeDelta) || 0), -20, 20);
+  const npcs = run.world.npcs.map((npc) => {
+    if (npc.name !== npcName) return npc;
+    const affinity = clamp(npc.affinity + delta, -100, 100);
+    const memories = memorySnippet ? [...npc.memories, String(memorySnippet).slice(0, 80)].slice(-5) : npc.memories;
+    return {
+      ...npc,
+      affinity,
+      attitude: attitudeForAffinity(affinity),
+      memories,
+      interactions: (npc.interactions || 0) + 1,
+    };
+  });
+  const standing = clamp((run.world.faction?.standing || 0) + Math.round(delta / 2), -100, 100);
+  const gainClue = clueHint && delta >= 5 && run.clue < run.clueMax ? 1 : 0;
+  const nextLog = [
+    ...run.log,
+    {
+      kind: delta < 0 ? 'bad' : 'world',
+      text: `【交涉 · ${npcName}】${reply || '对方沉默地注视着你。'}${delta !== 0 ? `（态度 ${delta > 0 ? `+${delta}` : delta}）` : ''}${gainClue ? '（获得额外线索 +1）' : ''}`,
+    },
+  ];
+  return {
+    ...run,
+    clue: clamp(run.clue + gainClue, 0, run.clueMax),
+    bestClue: Math.max(run.bestClue, run.clue + gainClue),
+    log: nextLog,
+    world: {
+      ...run.world,
+      faction: { ...run.world.faction, standing, label: factionLabelFor(standing) },
+      npcs,
+    },
+  };
+}
+
+/** V3.0：对局结束时提取跨周目世界记忆快照（供持久化到 SQLite） */
+export function extractWorldMemorySnapshot(run, prevMemory = null) {
+  const npcs = {};
+  for (const n of run?.world?.npcs || []) {
+    npcs[n.name] = {
+      affinity: n.affinity,
+      attitude: n.attitude,
+      memories: (n.memories || []).slice(-5),
+      interactions: n.interactions || 0,
+    };
+  }
+  const prevEndings = Array.isArray(prevMemory?.unlockedEndings) ? prevMemory.unlockedEndings : [];
+  const nextEndings = new Set(prevEndings);
+  if (run?.ending?.title) nextEndings.add(run.ending.title);
+  return {
+    runCount: run?.world?.runCount || Math.max(1, Number(prevMemory?.runCount || 0) + 1),
+    factionStanding: run?.world?.faction?.standing ?? 0,
+    npcs,
+    unlockedEndings: Array.from(nextEndings).slice(0, 12),
+    lastEnding: run?.ending?.title || '',
+    updatedAt: new Date().toISOString(),
+  };
 }
 
 /**
@@ -387,6 +586,15 @@ export function applyChoice(run, actionId) {
     } else {
       next.sanity = clamp(next.sanity - 2, 0, next.sanityMax);
       next.log.push({ kind: 'rule-bad', text: `规则判定：你什么都没看清，规则反噬。（理智 -2 → ${next.sanity}）` });
+    }
+  }
+
+  // V3.0 动态世界时钟、NPC 态度记忆与势力立场推进（不改动理智/线索核心数值，保持回放完全确定）
+  if (next.world) {
+    const stepped = advanceWorldOnTurn(next.world, actionId, next.turn);
+    next.world = stepped.world;
+    if (stepped.phaseEvent) {
+      next.log.push({ kind: 'world', text: stepped.phaseEvent });
     }
   }
 

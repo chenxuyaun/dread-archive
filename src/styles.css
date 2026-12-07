@@ -2564,3 +2564,31 @@ body[data-share-mode="true"] .preview-panel {
 @media (max-width: 600px) {
   .v2-loc-fields, .v2-edit-row, .ai-dim-row { grid-template-columns: 1fr; }
 }
+
+/* ── V3.0 动态世界推演面板（世界时钟 / 势力好感 / NPC 记忆与交涉） ── */
+.world-hud { margin: 12px 0; padding: 12px 14px; border: 1px solid rgba(164,92,96,.42); background: rgba(15,11,16,.86); display: grid; gap: 10px; }
+.world-hud-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding-bottom: 8px; border-bottom: 1px solid rgba(150,86,90,.25); }
+.world-clock { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.world-badge { padding: 2px 7px; border: 1px solid rgba(206,104,104,.55); background: rgba(112,28,34,.68); color: #ffe7e2; font: 10.5px var(--mono); }
+.world-clock strong { color: #f3e4e0; font: 500 13px var(--serif); }
+.world-clock small { color: #c79a86; font: 10.5px var(--mono); }
+.world-faction { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font: 11.5px var(--serif); color: #cab8b5; }
+.world-faction b { color: #f1cec0; }
+.world-faction-bar { width: 84px; height: 6px; background: rgba(120,86,88,.3); display: inline-block; overflow: hidden; }
+.world-faction-bar i { display: block; height: 100%; background: linear-gradient(90deg, #b0464c, #7da874); }
+.world-npc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
+.world-npc-card { padding: 9px 11px; border: 1px solid rgba(146,88,92,.34); background: rgba(20,15,21,.78); display: flex; flex-direction: column; gap: 6px; }
+.world-npc-card[data-attitude="信任"], .world-npc-card[data-attitude="友善"] { border-left: 2px solid #7ea675; }
+.world-npc-card[data-attitude="敌对"], .world-npc-card[data-attitude="警惕"] { border-left: 2px solid #c95858; }
+.world-npc-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.world-npc-head strong { color: #f2e3df; font: 500 12.5px var(--serif); }
+.world-att-pill { padding: 1px 6px; border: 1px solid rgba(156,104,106,.4); font: 10px var(--mono); color: #d6c3c0; }
+.world-npc-memo { margin: 0; color: #aa9896; font: 11px/1.5 var(--serif); flex: 1; }
+.world-talk-btn { align-self: flex-start; padding: 3px 9px; font-size: 11px; }
+.world-npc-chat { padding: 10px 12px; border: 1px solid rgba(196,104,98,.48); background: rgba(22,14,18,.9); display: grid; gap: 8px; }
+.world-chat-head strong { display: block; color: #f4e2de; font: 500 12.5px var(--serif); }
+.world-chat-head small { color: #a79492; font: 10.5px var(--mono); }
+.world-chat-quick { display: flex; flex-wrap: wrap; gap: 6px; }
+.world-chat-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.world-chat-row .control { flex: 1; min-width: 200px; }
+.play-log-line[data-kind="world"], .play-log-line[data-kind="memory"] { color: #e8c2a6; }

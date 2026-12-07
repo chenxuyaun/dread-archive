@@ -355,5 +355,26 @@ export function buildAiReviewPrompt(record, deterministicReport = null) {
   return { system, user };
 }
 
+/** V3.0 神经符号三明治模式：由确定性引擎锁定 NPC 状态、记忆与时钟，模型只负责角色化交涉演绎 */
+export function buildNpcInteractPrompt(record, npcState, worldClock, faction, playerMessage) {
+  const system = `你是互动副本中的角色扮演引擎（System 1）。你必须严格遵守引擎传入的硬性状态约束（态度、好感、过往记忆、当前世界时钟阶段），绝不可违背角色立场或凭空改写世界规则。
+严格用简体中文输出纯 JSON（不要 Markdown 围栏或解释）：
+{"reply":"角色的第一人称回应与动作神态，45-110字","attitudeDelta":-15到15之间的整数,"memorySnippet":"角色记住这次交涉的一句话摘要，12-28字","clueHint":"若角色态度友善/信任且玩家问到点子上，给一句隐晦线索提示，否则空字符串"}`;
+  const user = [
+    `【副本世界】《${record?.title || ''}》（${record?.genre || 'horror'} · ${record?.place || ''}）`,
+    `- 运行机制：${String(record?.mechanism || '').slice(0, 140)}`,
+    `- 角色名称：${npcState?.name || '守望者'}（${npcState?.role || ''}）`,
+    `- 角色破绽（绝不主动直白说出，仅在信任时隐晦暗示）：${npcState?.tell || '无'}`,
+    `- 硬性状态：态度=${npcState?.attitude || '中立'}，好感=${npcState?.affinity ?? 0}，交涉次数=${npcState?.interactions ?? 0}`,
+    `- 跨周目/历史记忆：${(npcState?.memories || []).join('；') || '初次见面'}`,
+    `- 世界时钟：${worldClock?.phaseLabel || '初始阶段'}（${worldClock?.phaseTitle || ''}），紧张度=${worldClock?.tension ?? 15}/100`,
+    `- 势力立场：${faction?.name || '场域秩序'} = ${faction?.label || '中立'}（${faction?.standing ?? 0}）`,
+    `\n【玩家对角色说 / 做的行动】`,
+    String(playerMessage || '试探性地打招呼').slice(0, 200),
+    `\n请严格按上述状态输出角色回应 JSON。`,
+  ].join('\n');
+  return { system, user };
+}
+
 
 
