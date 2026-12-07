@@ -279,6 +279,73 @@ console.log('== 其他保护 ==');
   check('跨站 Origin 的注册被拒', csrf.status === 403, String(csrf.status));
 }
 
+console.log('== 恢复码 ==');
+{
+  const name = `rec${Date.now() % 100000}`;
+  const pass1 = 'recover-pass-1';
+  const pass2 = 'recover-pass-2';
+  const a = client();
+
+  const anon = client();
+  const anonIssue = await anon.request('/api/account/recovery', { method: 'POST', body: {} });
+  check('未登录不能生成恢复码', anonIssue.status === 401, String(anonIssue.status));
+
+  await a.request('/api/auth/register', { method: 'POST', body: { username: name, password: pass1 } });
+  const issued = await a.request('/api/account/recovery', { method: 'POST', body: {} });
+  const code = issued.json?.code || '';
+  check('生成恢复码成功', issued.status === 200 && Boolean(code), `${issued.status} ${code}`);
+  check('恢复码格式是 4-4-4-4', /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(code), code);
+
+  // 第二个设备上的会话：恢复之后应该被踢掉
+  const b = client();
+  await b.request('/api/auth/login', { method: 'POST', body: { username: name, password: pass1 } });
+  const beforeMe = await b.request('/api/auth/me');
+  check('第二个会话登录成功', Boolean(beforeMe.json?.user), JSON.stringify(beforeMe.json?.user));
+
+  const wrong = await client().request('/api/auth/recover', {
+    method: 'POST',
+    body: { username: name, code: 'AAAA-BBBB-CCCC-DDDD', newPassword: pass2 },
+  });
+  const missing = await client().request('/api/auth/recover', {
+    method: 'POST',
+    body: { username: `nobody${Date.now()}`, code, newPassword: pass2 },
+  });
+  check('错误恢复码被拒', wrong.status === 400, String(wrong.status));
+  check('不存在的用户也返回同一句提示', missing.json?.message === wrong.json?.message, `${wrong.json?.message} / ${missing.json?.message}`);
+
+  const ok = await client().request('/api/auth/recover', {
+    method: 'POST',
+    body: { username: name, code: code.toLowerCase(), newPassword: pass2 },
+  });
+  check('用恢复码重设密码成功', ok.status === 200, `${ok.status} ${ok.text.slice(0, 80)}`);
+  check('重设时吊销了其它会话', (ok.json?.revokedSessions || 0) >= 1, JSON.stringify(ok.json));
+
+  const afterMe = await b.request('/api/auth/me');
+  check('旧会话已被踢下线', !afterMe.json?.user, JSON.stringify(afterMe.json?.user));
+
+  const oldLogin = await client().request('/api/auth/login', { method: 'POST', body: { username: name, password: pass1 } });
+  const newLogin = await client().request('/api/auth/login', { method: 'POST', body: { username: name, password: pass2 } });
+  check('旧密码失效', oldLogin.status === 401, String(oldLogin.status));
+  check('新密码可登录', newLogin.status === 200, String(newLogin.status));
+
+  const reuse = await client().request('/api/auth/recover', {
+    method: 'POST',
+    body: { username: name, code, newPassword: 'recover-pass-3' },
+  });
+  check('恢复码用过就作废', reuse.status === 400, String(reuse.status));
+
+  // 重新生成会把旧码顶掉
+  const c = client();
+  await c.request('/api/auth/login', { method: 'POST', body: { username: name, password: pass2 } });
+  const second = await c.request('/api/account/recovery', { method: 'POST', body: {} });
+  const code2 = second.json?.code || '';
+  check('可以重新生成恢复码', second.status === 200 && code2 !== code, `${second.status}`);
+  const afterRegen = await client().request('/api/auth/recover', {
+    method: 'POST',
+    body: { username: name, code: code2, newPassword: 'recover-pass-4' },
+  });
+  check('新恢复码可用', afterRegen.status === 200, String(afterRegen.status));
+}
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 
 app.kill();
@@ -289,3 +356,4 @@ try {
   /* ignore */
 }
 process.exitCode = fail === 0 ? 0 : 1;
+

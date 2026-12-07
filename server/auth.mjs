@@ -14,6 +14,7 @@
 
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import {
+  clearUserRecovery,
   createSession,
   createUser,
   deleteSession,
@@ -23,6 +24,7 @@ import {
   findUserById,
   findUserByUsername,
   purgeExpiredSessions,
+  setUserRecovery,
   updateUserPassword,
 } from './db.mjs';
 
@@ -149,6 +151,89 @@ export function changePassword({ userId, currentPassword, newPassword, keepToken
 }
 
 const sha256 = (v) => createHash('sha256').update(v).digest('hex');
+
+/* ─────────────────────────────────────── 恢复码 ───────────────────── */
+
+/**
+ * 恢复码：没有邮件服务时的自救通道。
+ *
+ * 注册时不给，由用户在账号页主动生成——因为它是**一次性**的，
+ * 生成新的会顶掉旧的，自动发放等于随时可能被覆写。
+ *
+ * 用去掉易混字符的字母表（没有 0/O/1/I/L），16 位，写成 4-4-4-4。
+ * 熵 ≈ 30^16，比密码猜的空间大得多；即便这样，接口层仍然限流。
+ */
+const RECOVERY_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const RECOVERY_LENGTH = 16;
+
+export function generateRecoveryCode() {
+  const bytes = randomBytes(RECOVERY_LENGTH);
+  let out = '';
+  for (let i = 0; i < RECOVERY_LENGTH; i += 1) {
+    out += RECOVERY_ALPHABET[bytes[i] % RECOVERY_ALPHABET.length];
+    if (i % 4 === 3 && i !== RECOVERY_LENGTH - 1) out += '-';
+  }
+  return out;
+}
+
+/** 用户抄下来的格式千奇百怪（空格/小写/漏横线），统一成规范形式 */
+export function normalizeRecoveryCode(input) {
+  const raw = String(input || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+  if (raw.length !== RECOVERY_LENGTH) return '';
+  if ([...raw].some((ch) => !RECOVERY_ALPHABET.includes(ch))) return '';
+  return raw;
+}
+
+/** 为当前账号生成一枚新恢复码；原文只在这一刻返回，之后库里只有哈希 */
+export function issueRecoveryCode(userId) {
+  const user = findUserById(userId);
+  if (!user) return { ok: false, error: '账号不存在' };
+  if (!user.password_hash) {
+    return { ok: false, error: '这个账号是用 linux.do 登录的，没有本地密码，不需要恢复码。' };
+  }
+  const code = generateRecoveryCode();
+  setUserRecovery(user.id, hashPassword(normalizeRecoveryCode(code)));
+  return { ok: true, code };
+}
+
+// 用户不存在时也跑一次 scrypt，避免靠响应时间分出"哪个用户名存在"。
+// 惰性初始化：模块加载时跑一次 scrypt 没必要，第一次真需要时再算。
+let dummyHashCache = null;
+function dummyHash() {
+  if (!dummyHashCache) dummyHashCache = hashPassword('dread-archive-dummy-recovery-placeholder');
+  return dummyHashCache;
+}
+
+/**
+ * 用恢复码重设密码。
+ *
+ * 三条不变式：
+ * 1. 「用户名不存在」「没生成过恢复码」「恢复码不对」返回**同一句**提示——
+ *    否则这个接口就成了用户名探测器。
+ * 2. 成功即作废这枚码（一次性），并且吊销全部会话。
+ * 3. 密码规则和改密码走同一套校验，不在这里另立标准。
+ */
+export function recoverWithCode({ username, code, newPassword }) {
+  const normalized = normalizeRecoveryCode(code);
+  const user = findUserByUsername(String(username || '').trim());
+  const stored = user?.recovery_hash || dummyHash();
+  const matched = normalized ? verifyPassword(normalized, stored) : false;
+
+  if (!normalized || !user || !user.recovery_hash || !matched) {
+    // 格式错也走这里：错误提示不区分"码格式不对"和"码不对"，少给一条探测线索
+    return { ok: false, error: '用户名或恢复码不正确' };
+  }
+
+  const next = validatePassword(newPassword);
+  if (!next.ok) return { ok: false, error: next.error };
+
+  updateUserPassword(user.id, hashPassword(next.value));
+  clearUserRecovery(user.id);
+  const revoked = deleteSessionsForUser(user.id);
+  return { ok: true, revokedSessions: revoked, username: user.username };
+}
 
 export function issueSession(user, { ip, userAgent }) {
   purgeExpiredSessions();
@@ -280,4 +365,5 @@ export function resolveActor(req, res) {
   }
   return { user: toActor(created), isGuest: true };
 }
+
 

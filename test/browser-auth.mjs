@@ -621,6 +621,26 @@ console.log('== 分享链接 ==');
       15000
     );
     check('账号页有创作总览', overview.count === 6, JSON.stringify(overview));
+
+  /* 恢复码：生成 → 页面上出现一串可抄的码。
+     真正重设密码的流程在 test/auth.mjs 里跑（那边能自由建号、吊销会话），
+     这里只验界面确实把码显示出来了——否则用户点了没反应也无从发现。 */
+  const recoveryBtn = await evaluate(`!!document.querySelector('[data-action="issue-recovery"]')`);
+  check("账号页有恢复码入口", recoveryBtn === true);
+  if (recoveryBtn) {
+    await evaluate(`document.querySelector('[data-action="issue-recovery"]').click()`);
+    const issued = await waitFor(
+      "恢复码显示出来",
+      () => evaluate(`(() => {
+        const box = document.querySelector("#recovery-result");
+        const code = document.querySelector("#recovery-code")?.textContent || "";
+        if (!box || box.hidden || !code) return null;
+        return { code, visible: !box.hidden };
+      })()`),
+      15000
+    );
+    check("生成的恢复码是 4-4-4-4 格式", /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(issued.code), issued.code);
+  }
     check('总览含副本与试玩', overview.labels.includes('云端副本') && overview.labels.includes('试玩'), JSON.stringify(overview.labels));
 
     // 数据与账号：导出全部数据 + 注销表单开合

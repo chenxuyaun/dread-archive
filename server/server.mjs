@@ -56,6 +56,8 @@ import {
   readCookie,
   SESSION_COOKIE,
   verifyPassword,
+  issueRecoveryCode,
+  recoverWithCode,
 } from './auth.mjs';
 import {
   loadOauthConfig,
@@ -1075,6 +1077,68 @@ async function handlePasswordChange(req, res) {
   sendJson(res, 200, { ok: true, revokedSessions: result.revokedSessions });
 }
 
+/**
+ * POST /api/account/recovery —— 生成一枚恢复码（要登录）。
+ *
+ * 原文只在这里返回一次，之后库里只有哈希。生成新的会顶掉旧的，
+ * 所以不存在"旧码还能用"的模糊状态。
+ */
+async function handleRecoveryIssue(req, res) {
+  if (!sameOriginOk(req)) {
+    sendJson(res, 403, { ok: false, kind: 'forbidden' });
+    return;
+  }
+  const user = currentUser(req);
+  if (!user) {
+    sendJson(res, 401, { ok: false, kind: 'need-login', message: '请先登录' });
+    return;
+  }
+  if (!recoveryRateAllow(clientIp(req))) {
+    sendJson(res, 429, { ok: false, kind: 'ratelimit', message: '操作太频繁，稍后再试' });
+    return;
+  }
+
+  const result = issueRecoveryCode(user.id);
+  if (!result.ok) {
+    sendJson(res, 400, { ok: false, kind: 'recovery-failed', message: result.error });
+    return;
+  }
+  console.log(`[dread] 生成恢复码 user=${user.username}`);
+  sendJson(res, 200, { ok: true, code: result.code });
+}
+
+/**
+ * POST /api/auth/recover —— 用恢复码重设密码（公开接口）。
+ *
+ * 这是唯一不需要登录就能改密码的入口，所以三道闸：
+ * 同源、按 IP 限流、失败提示不区分原因。
+ */
+async function handleRecover(req, res) {
+  if (!sameOriginOk(req)) {
+    sendJson(res, 403, { ok: false, kind: 'forbidden' });
+    return;
+  }
+  if (!recoveryRateAllow(clientIp(req))) {
+    sendJson(res, 429, { ok: false, kind: 'ratelimit', message: '尝试太频繁，请稍后再试' });
+    return;
+  }
+  const body = await readJsonBody(req, res);
+  if (body === undefined) return;
+
+  const result = recoverWithCode({
+    username: body?.username,
+    code: body?.code,
+    newPassword: body?.newPassword,
+  });
+  if (!result.ok) {
+    // 不写用户名日志：这条路径专门被暴力尝试
+    sendJson(res, 400, { ok: false, kind: 'recover-failed', message: result.error });
+    return;
+  }
+  console.log(`[dread] 用恢复码重设密码 user=${result.username} 吊销会话 ${result.revokedSessions} 个`);
+  sendJson(res, 200, { ok: true, revokedSessions: result.revokedSessions });
+}
+
 function handleMe(req, res) {
   const user = currentUser(req);
   // 告诉前端这个账号有没有本地密码：linux.do 账号没有，改密码表单要区别对待
@@ -1572,6 +1636,28 @@ async function handleCaseUpdate(req, res, user, caseKey) {
 const shareRate = new Map();
 const SHARE_RATE_PER_HOUR = 120;
 
+/**
+ * 恢复码接口单独限流。
+ *
+ * 恢复码有 30^16 的熵，理论上猜不动；但这是唯一免登录改密码的入口，
+ * 不限流就等于把账号爆破的尝试次数交给攻击者决定。
+ * 生成和验证共用一个桶：正常用户不会一分钟点十次。
+ */
+const recoveryRate = new Map();
+const RECOVERY_RATE_PER_HOUR = 20;
+function recoveryRateAllow(ip) {
+  const now = Date.now();
+  let hits = recoveryRate.get(ip) || [];
+  hits = hits.filter((t) => now - t < 3600 * 1000);
+  if (hits.length >= RECOVERY_RATE_PER_HOUR) {
+    recoveryRate.set(ip, hits);
+    return false;
+  }
+  hits.push(now);
+  recoveryRate.set(ip, hits);
+  return true;
+}
+
 function shareRateAllow(ip) {
   const now = Date.now();
   let hits = shareRate.get(ip) || [];
@@ -2032,6 +2118,14 @@ async function route(req, res) {
     handlePasswordChange(req, res).catch((err) => fail(res, err));
     return;
   }
+  if (pathname === '/api/auth/recover' && req.method === 'POST') {
+    handleRecover(req, res).catch((err) => fail(res, err));
+    return;
+  }
+  if (pathname === '/api/account/recovery' && req.method === 'POST') {
+    handleRecoveryIssue(req, res).catch((err) => fail(res, err));
+    return;
+  }
 
   /* ── linux.do OAuth ── */
   if (pathname === '/auth/linuxdo') {
@@ -2344,6 +2438,9 @@ function shutdown(signal) {
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
+
+
+
 
 
 

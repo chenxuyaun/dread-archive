@@ -3316,12 +3316,30 @@ function accountView() {
               <div class="field-block"><label class="field-label" for="pw-confirm">再输一次</label><input class="control" id="pw-confirm" type="password" autocomplete="new-password" required minlength="8" /></div>
               <p class="auth-error" id="pw-error" role="alert" hidden></p>
               <button class="button-primary auth-submit" type="submit" id="pw-submit">保存新密码</button>
-              <div class="notice-box">改完密码后，其它设备上的登录会失效，这台设备保持登录。忘记密码可以在服务器上跑 <code>tools/reset-password.mjs</code> 重置。</div>
+              <div class="notice-box">改完密码后，其它设备上的登录会失效，这台设备保持登录。忘记密码用下面的恢复码，不用再找管理员。</div>
             </form>`
                 : `<div class="notice-box">这个账号是用 linux.do 登录的，没有本地密码，不需要（也不能）在这里改。<br />要设本地密码，请先用同一个邮箱注册一个本地账号再绑定。</div>`
             }
           </div>
         </section>
+        ${
+          user.hasPassword
+            ? `<section class="settings-card">
+          <div class="settings-card-head"><h2>恢复码</h2><span class="tag">忘了密码的自救</span></div>
+          <div class="settings-card-body">
+            <div class="notice-box">这里没有邮箱找回。生成一枚恢复码抄下来收好：忘记密码时在登录页用它重设。<b>只显示这一次</b>，用过就作废，重新生成会顶掉旧的。</div>
+            <div class="account-actions">
+              <button class="plain-button" type="button" data-action="issue-recovery">${icon("lock")}生成恢复码</button>
+            </div>
+            <div class="recovery-result" id="recovery-result" hidden>
+              <p class="recovery-hint">抄下来，关掉这个页面就看不到了：</p>
+              <code class="recovery-code" id="recovery-code"></code>
+            </div>
+            <p class="auth-error" id="recovery-error" role="alert" hidden></p>
+          </div>
+        </section>`
+            : ""
+        }
         <aside class="settings-card settings-aside">
           <div class="settings-card-head"><h2>数据归属</h2></div>
           <div class="settings-card-body">
@@ -3354,7 +3372,7 @@ function accountView() {
               <input class="control" id="auth-username" name="username" autocomplete="username" required minlength="3" maxlength="24" placeholder="3-24 个字符，可中文" />
             </div>
             <div class="field-block" id="auth-email-block" hidden>
-              <label class="field-label" for="auth-email">邮箱<span class="auth-hint">（可选，用于找回）</span></label>
+              <label class="field-label" for="auth-email">邮箱<span class="auth-hint">（可选，仅作标识）</span></label>
               <input class="control" id="auth-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" />
             </div>
             <div class="field-block">
@@ -3363,6 +3381,24 @@ function accountView() {
             </div>
             <p class="auth-error" id="auth-error" role="alert" hidden></p>
             <button class="button-primary auth-submit" type="submit" id="auth-submit">登录</button>
+          </form>
+          <button class="auth-link" type="button" data-action="toggle-recover">忘记密码？用恢复码重设</button>
+          <form class="settings-form" id="recover-form" hidden autocomplete="off">
+            <div class="field-block">
+              <label class="field-label" for="recover-username">用户名</label>
+              <input class="control" id="recover-username" name="username" autocomplete="username" required />
+            </div>
+            <div class="field-block">
+              <label class="field-label" for="recover-code">恢复码<span class="auth-hint">在账号页生成，形如 XXXX-XXXX-XXXX-XXXX</span></label>
+              <input class="control" id="recover-code" name="code" autocomplete="off" required placeholder="XXXX-XXXX-XXXX-XXXX" />
+            </div>
+            <div class="field-block">
+              <label class="field-label" for="recover-password">新密码<span class="auth-hint">至少 8 位</span></label>
+              <input class="control" id="recover-password" name="newPassword" type="password" autocomplete="new-password" required minlength="8" />
+            </div>
+            <p class="auth-error" id="recover-error" role="alert" hidden></p>
+            <button class="button-primary auth-submit" type="submit" id="recover-submit">重设密码</button>
+            <div class="notice-box">恢复码用过一次就作废，其它设备上的登录会被踢下线。没生成过恢复码的账号，只能由管理员在服务器上重置。</div>
           </form>
           <div class="auth-divider"><span>或</span></div>
           ${linuxdo}
@@ -3514,6 +3550,60 @@ function bindAccount() {
   });
 
   setMode("login");
+
+  /* ── 忘记密码：用恢复码重设 ──
+     这是唯一免登录的改密码入口，前端不做"这个码对不对"的预判，
+     一律交给服务端；失败提示照原样显示，因为服务端故意不区分原因。 */
+  const recoverToggle = document.querySelector('[data-action="toggle-recover"]');
+  const recoverForm = document.querySelector("#recover-form");
+  if (recoverToggle && recoverForm) {
+    recoverToggle.addEventListener("click", () => {
+      recoverForm.hidden = !recoverForm.hidden;
+      if (!recoverForm.hidden) document.querySelector("#recover-username")?.focus();
+    });
+  }
+  if (recoverForm) {
+    const recoverError = document.querySelector("#recover-error");
+    const recoverSubmit = document.querySelector("#recover-submit");
+    const showRecoverError = (message) => {
+      if (!recoverError) return;
+      recoverError.textContent = message;
+      recoverError.hidden = false;
+    };
+    recoverForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (recoverError) recoverError.hidden = true;
+      const username = document.querySelector("#recover-username").value.trim();
+      const code = document.querySelector("#recover-code").value.trim();
+      const newPassword = document.querySelector("#recover-password").value;
+      if (username.length < 3) return showRecoverError("请输入用户名");
+      if (!code) return showRecoverError("请输入恢复码");
+      if (newPassword.length < 8) return showRecoverError("新密码至少 8 位");
+
+      recoverSubmit.disabled = true;
+      const original = recoverSubmit.textContent;
+      recoverSubmit.textContent = "重设中…";
+      try {
+        const res = await api("/api/auth/recover", { method: "POST", body: { username, code, newPassword } });
+        if (!res.data?.ok) {
+          showRecoverError(res.data?.message || "重设失败，请检查用户名和恢复码。");
+          return;
+        }
+        // 成功不等于登录：会话已全部吊销，回到登录页用新密码登一次
+        recoverForm.reset();
+        recoverForm.hidden = true;
+        setMode("login");
+        const nameInput = document.querySelector("#auth-username");
+        if (nameInput) nameInput.value = username;
+        showToast("密码已重设，请用新密码登录。");
+      } catch {
+        showRecoverError("网络异常，请稍后重试");
+      } finally {
+        recoverSubmit.disabled = false;
+        recoverSubmit.textContent = original;
+      }
+    });
+  }
 }
 
 const viewNames = { workbench: "生成副本", cases: "我的副本", rules: "副本图鉴", guide: "规则设定", playbook: "战绩册", account: "我的账号", model: "系统设置" };
@@ -3876,6 +3966,38 @@ function bindAccountDangerZone() {
   const exportBtn = document.querySelector('[data-action="export-all"]');
   if (exportBtn) exportBtn.addEventListener("click", () => exportAllData(exportBtn));
 
+  // 恢复码：生成一次、只显示一次。不做任何本地保存——存了就等于把凭据留在这台机器上
+  const recoveryBtn = document.querySelector('[data-action="issue-recovery"]');
+  if (recoveryBtn) {
+    recoveryBtn.addEventListener("click", async () => {
+      const result = document.querySelector("#recovery-result");
+      const codeEl = document.querySelector("#recovery-code");
+      const errorEl = document.querySelector("#recovery-error");
+      recoveryBtn.disabled = true;
+      if (errorEl) errorEl.hidden = true;
+      try {
+        const res = await api("/api/account/recovery", { method: "POST", body: {} });
+        if (!res.data?.ok) {
+          if (errorEl) {
+            errorEl.textContent = res.data?.message || "生成失败，请重试。";
+            errorEl.hidden = false;
+          }
+          return;
+        }
+        if (codeEl) codeEl.textContent = res.data.code;
+        if (result) result.hidden = false;
+        showToast("恢复码已生成，请立刻抄下来。");
+      } catch {
+        if (errorEl) {
+          errorEl.textContent = "生成失败，请检查网络后重试。";
+          errorEl.hidden = false;
+        }
+      } finally {
+        recoveryBtn.disabled = false;
+      }
+    });
+  }
+
   // 导入：选文件 → 读文本 → POST，成功后刷新账号页
   const importBtn = document.querySelector('[data-action="import-data"]');
   const importFile = document.querySelector("#import-file");
@@ -4191,6 +4313,9 @@ maybeRenderShareView()
   // 把参数从地址栏去掉，避免刷新时重复提示
   window.history.replaceState({}, "", window.location.pathname);
 })();
+
+
+
 
 
 

@@ -175,6 +175,8 @@ function migrate(d) {
   ensureColumn(d, 'cases', 'series_name', 'TEXT');
   // 分享链接有效期：老数据为空 = 永久，行为不变
   ensureColumn(d, 'shares', 'expires_at', 'TEXT');
+  // 忘了密码时的自救通道：存的也是 scrypt 哈希，用一次就清掉
+  ensureColumn(d, 'users', 'recovery_hash', 'TEXT');
   // 索引必须等列补好再建：老库上先建索引会报 "no such column"
   d.exec('CREATE INDEX IF NOT EXISTS idx_plays_day ON plays(challenge_day, created_at DESC)');
   d.exec('CREATE INDEX IF NOT EXISTS idx_cases_parent ON cases(parent_key)');
@@ -232,6 +234,16 @@ export function touchLogin(userId) {
 /** 改密码：只更新哈希 */
 export function updateUserPassword(userId, passwordHash) {
   return getDb().prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(passwordHash, userId).changes > 0;
+}
+
+/** 存恢复码哈希（和密码一样走 scrypt，不存原文） */
+export function setUserRecovery(userId, recoveryHash) {
+  return getDb().prepare('UPDATE users SET recovery_hash = ? WHERE id = ?').run(recoveryHash, userId).changes > 0;
+}
+
+/** 清掉恢复码：一次性，用过就作废 */
+export function clearUserRecovery(userId) {
+  return getDb().prepare('UPDATE users SET recovery_hash = NULL WHERE id = ?').run(userId).changes > 0;
 }
 
 /**
@@ -1361,6 +1373,7 @@ export function purgeGuestAccounts(beforeIso) {
   }
   return { rows, files };
 }
+
 
 
 

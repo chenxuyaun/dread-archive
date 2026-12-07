@@ -322,6 +322,13 @@ h1 { margin-bottom: 9px; font: 500 clamp(27px, 2.6vw, 37px)/1.22 var(--serif); l
 .settings-form .field-label { font-size: 13px; }
 .notice-box { margin-top: 18px; padding: 13px 14px; border-left: 2px solid #a27d52; background: #f1ece3; color: #6c6255; font-size: 12px; line-height: 1.8; }
 .notice-box strong { color: #65513c; font-weight: 600; }
+/* 恢复码：只出现一次的一串凭据，比正文更醒目，也方便手抄 */
+.auth-link { margin-top: 12px; padding: 0; border: 0; background: none; color: #8a6a45; font-size: 12px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.auth-link:hover { color: #5f4a30; }
+#recover-form { margin-top: 14px; padding-top: 14px; border-top: 1px solid #e5ded3; }
+.recovery-result { margin-top: 16px; padding: 13px 14px; border: 1px solid #c9b79a; background: #f7f1e6; }
+.recovery-hint { margin: 0 0 8px; color: #7b6a55; font-size: 12px; }
+.recovery-code { display: block; padding: 10px 12px; border: 1px dashed #a27d52; background: #fffdf8; color: #4a3f31; font: 600 17px/1.4 var(--mono); letter-spacing: 0.12em; user-select: all; word-break: break-all; }
 .settings-aside { padding: 19px; }
 .settings-aside h2 { margin: 0 0 13px; font: 500 17px var(--serif); }
 .check-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
@@ -2321,3 +2328,5 @@ body[data-share-mode="true"] .preview-panel {
 }
 .play-endings strong { color: #c8d4da; font: 11.5px var(--serif); font-weight: 500; }
 .play-endings small { color: #7f9098; font: 10.5px var(--serif); }
+
+
