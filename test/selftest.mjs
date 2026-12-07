@@ -624,6 +624,54 @@ console.log('== 提示词里的写作约束 ==');
   check('禁外部科幻解释', SYSTEM_PROMPT.includes('外星文明') && SYSTEM_PROMPT.includes('数据流'));
   check('禁引用规矩编号', SYSTEM_PROMPT.includes('引用规矩不要写编号'));
 }
+console.log('== 创作输出（细纲 / TRPG 手卡 / 云章包）==');
+{
+  const { buildCreatorExport, buildNovelOutlineMarkdown, buildTrpgHandoutMarkdown, buildYuncaiStoryPack } = await import(
+    '../src/creator-export.mjs'
+  );
+  const samples = [
+    { genre: 'horror', title: '钟楼残响', place: '钟楼废墟', dimension: '时间夹层', ruleWord: '异常规矩' },
+    { genre: 'urban_martial', title: '第七号武馆试炼', place: '第七号训练场', dimension: '武道秘境', ruleWord: '武道法则' },
+    { genre: 'cultivation', title: '青崖外门功法试', place: '云海试剑台', dimension: '宗门洞天', ruleWord: '宗门戒律' },
+  ];
+  for (const s of samples) {
+    const rec = {
+      id: 'CASE-888',
+      genre: s.genre,
+      title: s.title,
+      place: s.place,
+      dimension: s.dimension,
+      style: '古典仙侠',
+      difficulty: '微恐',
+      size: '中型副本',
+      intro: '一段完整的开场情境描写。',
+      task: '查明真相并全身而退',
+      fear: '因果反噬',
+      mechanism: '规则按周期运转。',
+      truth: '一切源于旧年契约。',
+      rules: ['规则一：不要回头', '规则二：核对刻度', '规则三：守住本心'],
+      entities: [{ name: '外门执事', form: '灰袍持牌', behavior: '巡查试炼', tell: '令牌缺角' }],
+      keyChoices: ['选择顺从还是反问', '选择带走还是封存'],
+      endings: [{ title: '破局而出', condition: '守住规则并看清真相', text: '你稳步离开。' }],
+      reward: '古玉一枚',
+      cost: '因果缠身',
+    };
+    const outline = buildNovelOutlineMarkdown(rec);
+    check(`${s.genre} 细纲含 5 章与题材术语`, outline.includes('### 第 5 章：') && outline.includes(s.ruleWord) && !outline.includes('undefined'));
+    const trpg = buildTrpgHandoutMarkdown(rec);
+    check(`${s.genre} TRPG 手卡隔离公开区与机密区`, trpg.includes('[HANDOUT]') && trpg.includes('[GM-ONLY]') && trpg.includes('外门执事'));
+    const pack = buildYuncaiStoryPack(rec, { scene: 'https://horror.yuncai.site/media/k/scene', 'entity-0': 'https://horror.yuncai.site/media/k/entity-0' });
+    check(
+      `${s.genre} 云章包结构与配图完整`,
+      pack.format === 'yuncai-story-pack/v1' &&
+        pack.chapters.length === 5 &&
+        pack.characters[0]?.imageUrl.endsWith('/entity-0') &&
+        pack.storyboardPrompts[0]?.imageUrl.endsWith('/scene')
+    );
+    const wrapped = buildCreatorExport('yuncai-pack', rec, {});
+    check(`${s.genre} 分发器返回合法 JSON`, wrapped.filename.endsWith('.json') && JSON.parse(wrapped.content).format === 'yuncai-story-pack/v1');
+  }
+}
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 process.exit(fail === 0 ? 0 : 1);
 

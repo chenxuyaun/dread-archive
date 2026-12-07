@@ -3413,7 +3413,7 @@ function artMarkup(record) {
       enabled
         ? `<button class="plain-button" type="button" data-action="illustrate">${icon("refresh")}重新生成配图</button>`
         : ""
-    }<button class="plain-button" type="button" data-action="download-html">${icon("file")}导出图文档案</button><span class="art-progress" id="art-progress"></span></div>
+    }<button class="plain-button" type="button" data-action="download-html">${icon("file")}导出图文档案</button><button class="plain-button" type="button" data-action="creator-studio">${icon("book")}创作输出</button><span class="art-progress" id="art-progress"></span></div>
   </section>`;
 }
 
@@ -4456,6 +4456,109 @@ ${(record.endings || []).length ? `<h2>结局分支</h2><div class="endings">${r
   showToast(`已导出 ${name}`);
 }
 
+let creatorExportMod = null;
+
+/** 打开「创作输出」预览弹窗：支持网文章节细纲 / TRPG 主持人手卡 / 云章创作包 JSON 实时预览、复制与下载 */
+async function openCreatorStudio() {
+  const record = currentRecord;
+  if (!record) return;
+  if (document.querySelector("#creator-mask")) return;
+
+  try {
+    if (!creatorExportMod) creatorExportMod = await import("/creator-export.mjs");
+  } catch {
+    showToast("创作输出模块加载失败，请刷新重试。");
+    return;
+  }
+
+  const artMap = {};
+  if (currentCaseKey) {
+    try {
+      const res = await api(`/api/cases/${encodeURIComponent(currentCaseKey)}/images`);
+      for (const item of res.data?.images || []) {
+        if (item.status === "ready") artMap[item.target] = `${window.location.origin}/media/${currentCaseKey}/${item.target}`;
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  let activeKind = "novel-outline";
+  const mask = document.createElement("div");
+  mask.id = "creator-mask";
+  mask.className = "welcome-mask";
+  mask.setAttribute("role", "dialog");
+  mask.setAttribute("aria-modal", "true");
+  mask.setAttribute("aria-label", "创作输出工坊");
+
+  const renderModal = () => {
+    const out = creatorExportMod.buildCreatorExport(activeKind, record, artMap);
+    mask.innerHTML = `<section class="creator-modal">
+      <header class="creator-head">
+        <div>
+          <p class="eyebrow"><span class="eyebrow-rule"></span>CREATOR STUDIO</p>
+          <h2>创作输出 · ${esc(record.title || "当前副本")}</h2>
+        </div>
+        <button class="icon-button quiet" type="button" data-creator-close aria-label="关闭">✕</button>
+      </header>
+      <div class="creator-tabs" role="tablist">
+        <button class="choice-chip ${activeKind === "novel-outline" ? "is-active" : ""}" type="button" role="tab" aria-selected="${activeKind === "novel-outline"}" data-creator-tab="novel-outline">网文章节细纲 (.md)</button>
+        <button class="choice-chip ${activeKind === "trpg-handout" ? "is-active" : ""}" type="button" role="tab" aria-selected="${activeKind === "trpg-handout"}" data-creator-tab="trpg-handout">TRPG 主持人手卡 (.md)</button>
+        <button class="choice-chip ${activeKind === "yuncai-pack" ? "is-active" : ""}" type="button" role="tab" aria-selected="${activeKind === "yuncai-pack"}" data-creator-tab="yuncai-pack">云章创作包 (.json)</button>
+      </div>
+      <pre class="creator-preview" tabindex="0">${esc(out.content)}</pre>
+      <footer class="creator-foot">
+        <small>文件名：${esc(out.filename)} · 零等待本地转化</small>
+        <div class="creator-actions">
+          <button class="plain-button" type="button" data-creator-copy>${icon("file")}一键复制</button>
+          <button class="button-secondary" type="button" data-creator-download>${icon("download")}下载文件</button>
+          <button class="plain-button" type="button" data-creator-close>关闭</button>
+        </div>
+      </footer>
+    </section>`;
+  };
+
+  const close = () => {
+    document.removeEventListener("keydown", onKey);
+    mask.remove();
+  };
+  const onKey = (e) => {
+    if (e.key === "Escape") close();
+  };
+
+  mask.addEventListener("click", async (event) => {
+    if (event.target === mask || event.target.closest("[data-creator-close]")) {
+      close();
+      return;
+    }
+    const tab = event.target.closest("[data-creator-tab]");
+    if (tab) {
+      activeKind = tab.dataset.creatorTab || "novel-outline";
+      renderModal();
+      return;
+    }
+    if (event.target.closest("[data-creator-copy]")) {
+      const out = creatorExportMod.buildCreatorExport(activeKind, record, artMap);
+      try {
+        await navigator.clipboard.writeText(out.content);
+        showToast(`已复制${out.label}。`);
+      } catch {
+        showToast("复制失败，请手动选中预览区内容复制。");
+      }
+      return;
+    }
+    if (event.target.closest("[data-creator-download]")) {
+      const out = creatorExportMod.buildCreatorExport(activeKind, record, artMap);
+      downloadText(out.content, out.filename, out.mime);
+      showToast(`已导出 ${out.filename}`);
+    }
+  });
+
+  renderModal();
+  document.body.appendChild(mask);
+  document.addEventListener("keydown", onKey);
+}
+
 
 /**
  * 账号页的两个危险/重要动作。
@@ -4833,6 +4936,12 @@ root.addEventListener("click", (event) => {
   if (dlHtml) {
     event.preventDefault();
     exportCurrentRecordHtml();
+    return;
+  }
+  const studio = event.target.closest('[data-action="creator-studio"]');
+  if (studio) {
+    event.preventDefault();
+    openCreatorStudio();
     return;
   }
   const useIndex = event.target.closest("[data-use-index]");
