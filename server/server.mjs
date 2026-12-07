@@ -43,7 +43,7 @@ import {
 import { systemPromptFor, buildUserPrompt } from './prompt.mjs';
 import { beijingDayKey, beijingMinuteOfDay } from './daykey.mjs';
 import { extractJson, validateRecord, describeFailure, salvageRecord, contentWarnings } from './validate.mjs';
-import { openDb, uuid, listCases, insertCase, findCaseForUser, updateCaseForUser, deleteCaseForUser, upsertImage, listImages, findImage, findUserById, findUserByUsername, findUserByLinuxdoSub, createUser, touchLogin, bindLinuxdo, saveOauthState, takeOauthState, purgeGuestAccounts, adoptGuestData, takeDailyUsage, readDailyUsage, purgeUsageBefore, insertPlay, listPlays, playStats, casePopularity, unlockedEndings, listPlaysByDay, dailyStats, bestPlayForCase, bestPlayForDay, playSummary, dailySummary, findActiveShare, createShare, revokeShares, findSharePayload, incrementShareViews, seriesOf, seriesOverview, renameSeries, accountOverview, exportUserData, deleteUserAccount, importUserData } from './db.mjs';
+import { openDb, uuid, listCases, insertCase, findCaseForUser, updateCaseForUser, deleteCaseForUser, upsertImage, listImages, findImage, listPendingImages, findUserById, findUserByUsername, findUserByLinuxdoSub, createUser, touchLogin, bindLinuxdo, saveOauthState, takeOauthState, purgeGuestAccounts, adoptGuestData, takeDailyUsage, readDailyUsage, purgeUsageBefore, insertPlay, listPlays, playStats, casePopularity, unlockedEndings, listPlaysByDay, dailyStats, bestPlayForCase, bestPlayForDay, playSummary, dailySummary, findActiveShare, createShare, revokeShares, findSharePayload, incrementShareViews, seriesOf, seriesOverview, renameSeries, accountOverview, exportUserData, deleteUserAccount, importUserData } from './db.mjs';
 import {
   register as registerUser,
   login as loginUser,
@@ -1424,6 +1424,60 @@ async function pumpImageQueue() {
   }
 }
 
+function resumePendingImages() {
+  const rows = listPendingImages();
+  if (!rows.length) return;
+  const cutoff = Date.now() - 60 * 60 * 1000;
+  let resumed = 0;
+  let expired = 0;
+  for (const row of rows) {
+    const createdMs = Date.parse(row.created_at || '');
+    const fresh = Number.isFinite(createdMs) && createdMs >= cutoff;
+    let record = null;
+    try {
+      record = JSON.parse(row.record);
+    } catch {
+      record = null;
+    }
+    const prompt = row.prompt || (record ? buildImagePrompt(record, row.target) : null);
+    if (!IMAGE.enabled || !fresh || !record || !prompt) {
+      upsertImage({
+        caseKey: row.case_key,
+        target: row.target,
+        kind: row.kind || '场景',
+        label: row.label || row.target,
+        prompt: prompt || '',
+        file: null,
+        mime: null,
+        status: 'failed',
+        error: '服务重启中断，可点击重画',
+      });
+      expired += 1;
+      continue;
+    }
+    const qKey = `${row.case_key}:${row.target}`;
+    if (!queuedImageKeys.has(qKey)) {
+      queuedImageKeys.add(qKey);
+      imageQueue.push({
+        user: { id: row.user_id, username: row.username },
+        ip: '127.0.0.1',
+        caseKey: row.case_key,
+        target: row.target,
+        record,
+        prompt,
+      });
+      resumed += 1;
+    }
+  }
+  if (resumed) {
+    console.log(`[dread] 启动恢复 ${resumed} 个未完成配图任务`);
+    pumpImageQueue().catch(() => {});
+  }
+  if (expired) {
+    console.log(`[dread] 清理 ${expired} 个过期 pending 配图任务`);
+  }
+}
+
 async function handleIllustrateBatch(req, res, user, caseKey) {
   if (!sameOriginOk(req)) {
     sendJson(res, 403, { ok: false, kind: 'forbidden' });
@@ -2563,6 +2617,7 @@ server.listen(CFG.port, process.env.HOST || '127.0.0.1', () => {
   };
   purgeGuests();
   setInterval(purgeGuests, 6 * 3600 * 1000).unref();
+  resumePendingImages();
   console.log(
     `[dread] 监听 ${process.env.HOST || '127.0.0.1'}:${CFG.port} | public=${PUBLIC_DIR} | ` +
       `model=${CFG.model} configured=${Boolean(CFG.key && CFG.endpoint)} ` +

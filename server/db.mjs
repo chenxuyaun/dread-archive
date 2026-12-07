@@ -778,6 +778,21 @@ export function findImage(caseKey, target) {
   return getDb().prepare('SELECT * FROM images WHERE case_key = ? AND target = ?').get(caseKey, target) || null;
 }
 
+/** 列出所有停在 pending 状态的配图任务（用于服务重启后自动续画或清理） */
+export function listPendingImages() {
+  return getDb()
+    .prepare(
+      `SELECT i.case_key, i.target, i.kind, i.label, i.prompt, i.created_at,
+              c.user_id, c.record, u.username
+         FROM images i
+         JOIN cases c ON c.case_key = i.case_key
+         JOIN users u ON u.id = c.user_id
+        WHERE i.status = 'pending'
+        ORDER BY i.created_at ASC`
+    )
+    .all();
+}
+
 /* ─────────────────────────────────────────── 每日用量 ───────────────── */
 
 export function readDailyUsage({ day, scope, actor }) {
