@@ -5147,11 +5147,11 @@ root.addEventListener("click", (event) => {
     currentSettings = {
       ...currentSettings,
       genre,
-      dimension: profile.defaultDimension,
-      style: profile.styles[0],
-      type: [profile.types[0]],
-      place: kind === "place" ? name : profile.places[0],
-      fear: kind === "rule" ? name : profile.fears[0],
+      dimension: profile.defaults?.dimension || profile.dimensions?.[0] || "现实层",
+      style: profile.defaults?.style || profile.styles?.[0] || "中式恐怖",
+      type: [profile.defaults?.type || profile.types?.[0] || "恐怖探索"],
+      place: kind === "place" ? name : (profile.defaults?.place || profile.places?.[0] || ""),
+      fear: kind === "rule" ? name : (profile.defaults?.fear || profile.sources?.[0] || ""),
     };
     renderView("workbench");
     const desc = document.querySelector("#description-input");
@@ -5197,7 +5197,7 @@ root.addEventListener("click", (event) => {
     host.hidden = false;
     host.innerHTML = `<p class="v2-loading">正在召唤独立对抗式 AI 审查 Agent（从 5 个维度找漏洞与套路）…</p>`;
     const key = currentCaseKey || "preview";
-    apiJson(`/api/cases/${encodeURIComponent(key)}/ai-review`, {
+    api(`/api/cases/${encodeURIComponent(key)}/ai-review`, {
       method: "POST",
       body: key === "preview" ? { record: currentRecord } : {},
     })
@@ -5279,7 +5279,7 @@ root.addEventListener("click", (event) => {
       status.hidden = false;
       status.textContent = "正在调用模型定向重写该模块并做逻辑校验…";
     }
-    apiJson(`/api/cases/${encodeURIComponent(currentCaseKey)}/regenerate-section`, {
+    api(`/api/cases/${encodeURIComponent(currentCaseKey)}/regenerate-section`, {
       method: "POST",
       body: { section: activeSec, instruction },
     })
@@ -5393,7 +5393,7 @@ root.addEventListener("click", (event) => {
         .catch(() => showToast("V2 节点结构已保存。"));
     };
     if (currentCaseKey) {
-      apiJson(`/api/cases/${encodeURIComponent(currentCaseKey)}`, { method: "PATCH", body: payload })
+      api(`/api/cases/${encodeURIComponent(currentCaseKey)}`, { method: "PATCH", body: payload })
         .then((res) => {
           if (!res?.ok || !res.data?.ok) {
             showToast(res?.data?.message || "保存 V2 结构失败。");
