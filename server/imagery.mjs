@@ -31,7 +31,7 @@ export function loadImageConfig(env = process.env) {
     model: String(env.IMAGE_MODEL ?? 'muse-image').trim() || 'muse-image',
     size: String(env.IMAGE_SIZE ?? '1024x576').trim(),
     proxy: String(env.IMAGE_PROXY ?? '').trim(),
-    timeoutMs: Math.min(600000, Math.max(10000, Number(env.IMAGE_TIMEOUT_MS) || 240000)),
+    timeoutMs: Math.min(600000, Math.max(10000, Number(env.IMAGE_TIMEOUT_MS) || 135000)),
     /** 单张失败自动重试次数。上游偶发抽风比一直坏更常见，重试一次能救回来 */
     retries: Math.min(2, Math.max(0, Number(env.IMAGE_RETRIES) || 1)),
     /** 单个副本最多生成几张：1 场景 + N 实体。太多会排很久（上游并发可能只有 1） */

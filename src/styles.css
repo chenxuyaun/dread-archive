@@ -1504,6 +1504,35 @@ body[data-current-view="workbench"] .scene-epigraph { display: block; }
   backdrop-filter: blur(2px);
 }
 
+/* ── 正在自动绘制配图时的封面提示 ── */
+.cover-loading-tag {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid rgba(201,154,79,.6);
+  background: rgba(14,11,10,.72);
+  color: #dfb97c;
+  font: 10px var(--mono);
+  letter-spacing: .08em;
+  backdrop-filter: blur(2px);
+}
+.cover-loading-tag::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #c99a4f;
+  animation: statusPulse 1.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cover-loading-tag::before { animation: none; }
+}
+
 /* 场景图已经用在顶部封面时，配图区不再重复显示 */
 .art-slot[data-used-as-cover="true"] { display: none; }
 

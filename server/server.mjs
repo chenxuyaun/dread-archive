@@ -1300,6 +1300,12 @@ function handleCaseDelete(req, res, user, caseKey) {
 
 /* ─────────────────────────────────────────── 配图 ───────────────────── */
 
+/**
+ * 同副本同目标的在途生图去重（singleflight）。
+ * 自动配图刚发出去、用户又点了重画时，共享同一次上游请求，避免重复扣额度和打爆单并发上游。
+ */
+const inflightImages = new Map();
+
 async function handleIllustrate(req, res, user, isGuest = false) {
   if (!sameOriginOk(req)) {
     sendJson(res, 403, { ok: false, kind: 'forbidden' });
@@ -1329,17 +1335,6 @@ async function handleIllustrate(req, res, user, isGuest = false) {
     return;
   }
 
-  // 额度在真正花钱之前扣
-  const quota = imageQuotaTake(user.id, clientIp(req));
-  if (!quota.ok) {
-    const message =
-      quota.reason === 'hourly'
-        ? '配图太频繁了，休息一会儿再试（每小时有上限）。'
-        : '今天的配图额度用完了，明天再来（登录后额度更高）。';
-    sendJson(res, 200, { ok: false, kind: 'image-quota', message });
-    return;
-  }
-
   const allowed = planImages(record, IMAGE.maxImages).map((t) => t.target);
   if (!allowed.includes(target)) {
     sendJson(res, 400, { ok: false, kind: 'badinput', message: '这个配图目标不在计划内' });
@@ -1352,31 +1347,65 @@ async function handleIllustrate(req, res, user, isGuest = false) {
     return;
   }
 
-  const started = Date.now();
-  try {
-    const { buffer, mime } = await generateImage({ config: IMAGE, prompt });
-    const { rel } = saveImage({ rootDir: IMAGE_DIR, caseKey, target, buffer, mime });
-    const kind = target.startsWith('entity-') ? '怪物' : target === 'prop' ? '道具' : '场景';
-    upsertImage({
-      caseKey,
-      target,
-      kind,
-      label: target,
-      prompt,
-      file: rel,
-      mime,
-      status: 'ready',
-    });
-    console.log(`[dread] 配图成功 user=${user.username} key=${caseKey} target=${target} ms=${Date.now() - started}`);
-    METRICS.image.ok += 1;
-    noteDuration(METRICS.image.durations, Date.now() - started);
-    sendJson(res, 200, { ok: true, target, url: `/media/${caseKey}/${target}`, kind, mime });
-  } catch (err) {
-    console.error(`[dread] 配图失败 user=${user.username} key=${caseKey} target=${target}: ${String(err?.message || err).slice(0, 200)}`);
-    METRICS.image.fail += 1;
-    upsertImage({ caseKey, target, kind: '场景', label: target, prompt, file: null, mime: null, status: 'failed', error: '生成失败' });
-    sendJson(res, 200, { ok: false, kind: 'image-failed', target, message: '这张图没画出来，可以单独重试' });
+  const flightKey = `${user.id}:${caseKey}:${target}`;
+  const existing = inflightImages.get(flightKey);
+  if (existing) {
+    const shared = await existing;
+    sendJson(res, 200, shared.ok ? { ...shared, coalesced: true } : shared);
+    return;
   }
+
+  // 额度在真正花钱之前扣
+  const quota = imageQuotaTake(user.id, clientIp(req));
+  if (!quota.ok) {
+    const message =
+      quota.reason === 'hourly'
+        ? '配图太频繁了，休息一会儿再试（每小时有上限）。'
+        : '今天的配图额度用完了，明天再来（登录后额度更高）。';
+    sendJson(res, 200, { ok: false, kind: 'image-quota', message });
+    return;
+  }
+
+  const kind = target.startsWith('entity-')
+    ? record.genre === 'horror' || !record.genre
+      ? '怪物'
+      : '角色/实体'
+    : target === 'prop'
+      ? '道具'
+      : '场景';
+
+  const started = Date.now();
+  const task = (async () => {
+    try {
+      const { buffer, mime } = await generateImage({ config: IMAGE, prompt });
+      const { rel } = saveImage({ rootDir: IMAGE_DIR, caseKey, target, buffer, mime });
+      upsertImage({
+        caseKey,
+        target,
+        kind,
+        label: target,
+        prompt,
+        file: rel,
+        mime,
+        status: 'ready',
+      });
+      console.log(`[dread] 配图成功 user=${user.username} key=${caseKey} target=${target} ms=${Date.now() - started}`);
+      METRICS.image.ok += 1;
+      noteDuration(METRICS.image.durations, Date.now() - started);
+      return { ok: true, target, url: `/media/${caseKey}/${target}`, kind, mime };
+    } catch (err) {
+      console.error(`[dread] 配图失败 user=${user.username} key=${caseKey} target=${target}: ${String(err?.message || err).slice(0, 200)}`);
+      METRICS.image.fail += 1;
+      upsertImage({ caseKey, target, kind, label: target, prompt, file: null, mime: null, status: 'failed', error: '生成失败' });
+      return { ok: false, kind: 'image-failed', target, message: '这张图没画出来，可以单独重试' };
+    } finally {
+      inflightImages.delete(flightKey);
+    }
+  })();
+
+  inflightImages.set(flightKey, task);
+  const outcome = await task;
+  sendJson(res, 200, outcome);
 }
 
 /** /media/<caseKey>/<target>：必须是自己的副本（登录用户或本浏览器的游客身份） */

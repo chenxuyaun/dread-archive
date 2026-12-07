@@ -52,21 +52,29 @@ async function waitFor(label, fn, timeoutMs = 15000) {
   throw new Error(`等待超时：${label}（${String(last).slice(0, 120)}）`);
 }
 
-// 第一次 500，之后正常
+// 第一次 500，之后正常；第 3 次（并发去重测试）延迟 250ms 以便两个并发请求同时在途
 let calls = 0;
 const mock = http.createServer((req, res) => {
   let body = '';
   req.on('data', (c) => (body += c));
   req.on('end', () => {
     calls += 1;
-    if (calls === 1) {
+    const callNo = calls;
+    if (callNo === 1) {
       res.writeHead(500, { 'Content-Type': 'application/json' });
       res.end('{"error":"transient"}');
       return;
     }
-    const payload = JSON.stringify({ data: [{ b64_json: PNG }] });
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(payload);
+    const finish = () => {
+      const payload = JSON.stringify({ data: [{ b64_json: PNG }] });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(payload);
+    };
+    if (callNo >= 3) {
+      setTimeout(finish, 250);
+    } else {
+      finish();
+    }
   });
 });
 await new Promise((resolve) => mock.listen(MOCK_PORT, '127.0.0.1', resolve));
@@ -152,6 +160,16 @@ const request = client();
   const images = await request(`/api/cases/${caseKey}/images`);
   const scene = (images.json?.images || []).find((i) => i.target === 'scene');
   check('库里记为 ready', scene?.status === 'ready', JSON.stringify(scene).slice(0, 120));
+
+  console.log('\n== 同副本同目标并发请求去重（singleflight） ==');
+  const beforeCalls = calls;
+  const [r1, r2] = await Promise.all([
+    request('/api/illustrate', { method: 'POST', body: { caseKey, target: 'entity-0' } }),
+    request('/api/illustrate', { method: 'POST', body: { caseKey, target: 'entity-0' } }),
+  ]);
+  check('并发两次请求都拿到成功结果', r1.json?.ok === true && r2.json?.ok === true, JSON.stringify({ r1: r1.json, r2: r2.json }).slice(0, 180));
+  check('上游只被实际调用一次', calls - beforeCalls === 1, `实际新增 ${calls - beforeCalls} 次`);
+  check('其中一个响应标记 coalesced', Boolean(r1.json?.coalesced || r2.json?.coalesced));
 }
 
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);

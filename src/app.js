@@ -427,6 +427,7 @@ let illustrateToken = 0;
 function cancelIllustration() {
   illustrateToken += 1;
   illustrateBusy = false;
+  setCoverIllustrating(false);
 }
 /** 配图是否正在推进（串行，同一时间只跑一轮） */
 
@@ -2166,6 +2167,39 @@ function patchStoredScene(recordId, url) {
   }
 }
 
+/** 在顶部封面挂一个轻提示：配图还在后台逐张画，避免用户盯着预设封面以为没画 */
+function setCoverIllustrating(on, text = "") {
+  const box = document.querySelector("#case-cover");
+  if (!box) return;
+  let tag = box.querySelector(".cover-loading-tag");
+  if (!on) {
+    if (tag) tag.remove();
+    return;
+  }
+  if (!tag) {
+    tag = document.createElement("span");
+    tag.className = "cover-loading-tag";
+    box.appendChild(tag);
+  }
+  tag.textContent = text || "正在绘制 AI 配图…";
+}
+
+/**
+ * 代理超时（504）或短断网时，服务端可能其实已经落盘成功了。
+ * 查一次 /api/cases/<key>/images，若目标已 ready 直接挂回，不白报错。
+ */
+async function recoverReadyImage(caseKey, target) {
+  if (!caseKey || !target) return null;
+  await new Promise((r) => window.setTimeout(r, 1500));
+  try {
+    const res = await api(`/api/cases/${encodeURIComponent(caseKey)}/images`);
+    const hit = (res.data?.images || []).find((img) => img.target === target && img.status === "ready" && img.url);
+    return hit ? `${hit.url}?v=${Date.now()}` : null;
+  } catch {
+    return null;
+  }
+}
+
 /** 用生成的场景图替换封面，并挂一个"AI 生成"标记 */
 function applySceneCover(url) {
   const cover = document.querySelector("#case-image");
@@ -2175,6 +2209,8 @@ function applySceneCover(url) {
   const box = document.querySelector("#case-cover");
   if (box) {
     box.dataset.generated = "true";
+    const loadingTag = box.querySelector(".cover-loading-tag");
+    if (loadingTag) loadingTag.remove();
     if (!box.querySelector(".cover-generated-tag")) {
       const tag = document.createElement("span");
       tag.className = "cover-generated-tag";
@@ -2201,6 +2237,8 @@ function resetCover(record) {
     delete box.dataset.generated;
     const tag = box.querySelector(".cover-generated-tag");
     if (tag) tag.remove();
+    const loadingTag = box.querySelector(".cover-loading-tag");
+    if (loadingTag) loadingTag.remove();
   }
 }
 
@@ -2225,12 +2263,9 @@ async function illustrateCurrent({ force = false } = {}) {
     showToast("服务端还没配置生图通道。");
     return;
   }
-  if (!account.images) {
-    showToast("服务端还没配置生图通道。");
-    return;
-  }
 
   const record = currentRecord;
+  if (force && illustrateBusy) cancelIllustration();
   if (illustrateBusy) return;
   illustrateBusy = true;
   const token = ++illustrateToken;
@@ -2238,6 +2273,7 @@ async function illustrateCurrent({ force = false } = {}) {
   try {
     if (!currentCaseKey || force) {
       const key = await persistCase(record);
+      if (token !== illustrateToken) return;
       if (!key) {
         setArtProgress("保存副本失败，配图未开始");
         return;
@@ -2266,17 +2302,38 @@ async function illustrateCurrent({ force = false } = {}) {
       // 页面重渲染/账号切换后，这一轮就作废，别再往失效的节点里塞图
       if (token !== illustrateToken) return;
       const target = slot.dataset.artTarget;
-      setArtProgress(`正在画 ${done + failed + 1} / ${slots.length}…`);
+      const stepLabel = `${done + failed + 1} / ${slots.length}`;
+      setArtProgress(`正在画 ${stepLabel}…`);
+      if (target === "scene" || !document.querySelector("#case-cover")?.dataset.generated) {
+        setCoverIllustrating(true, `正在绘制 AI 配图 ${stepLabel}…`);
+      }
+      const em = slot.querySelector(".art-placeholder em");
+      if (em) {
+        if (!slot.dataset.origLabel) slot.dataset.origLabel = em.textContent || "";
+        em.textContent = `${slot.dataset.origLabel || "配图"} · 绘制中…`;
+      }
       slot.dataset.state = "loading";
 
       try {
         const res = await api("/api/illustrate", { method: "POST", body: { caseKey: currentCaseKey, target } });
         if (token !== illustrateToken) return;
         if (res.data?.ok && res.data.url) {
-          fillArtSlot(target, res.data.url);
+          fillArtSlot(target, `${res.data.url}?v=${Date.now()}`);
           done += 1;
         } else {
-          markArtSlot(target, "failed", res.data?.kind === "images-disabled" ? "未启用" : res.data?.kind === "image-quota" ? "额度用完" : "没画出来");
+          // 网关 502/503/504 时服务端可能其实已经落盘成功，补查一次
+          const recovered = !res.data ? await recoverReadyImage(currentCaseKey, target) : null;
+          if (token !== illustrateToken) return;
+          if (recovered) {
+            fillArtSlot(target, recovered);
+            done += 1;
+            continue;
+          }
+          markArtSlot(
+            target,
+            "failed",
+            res.data?.kind === "images-disabled" ? "未启用" : res.data?.kind === "image-quota" ? "额度用完" : "没画出来（可点重画）"
+          );
           failed += 1;
           if (res.data?.kind === "image-quota") {
             setArtProgress(res.data.message || "配图额度用完了");
@@ -2286,7 +2343,14 @@ async function illustrateCurrent({ force = false } = {}) {
         }
       } catch {
         if (token !== illustrateToken) return;
-        markArtSlot(target, "failed", "网络错误");
+        const recovered = await recoverReadyImage(currentCaseKey, target);
+        if (token !== illustrateToken) return;
+        if (recovered) {
+          fillArtSlot(target, recovered);
+          done += 1;
+          continue;
+        }
+        markArtSlot(target, "failed", "网络错误（可点重画）");
         failed += 1;
       }
     }
@@ -2295,7 +2359,10 @@ async function illustrateCurrent({ force = false } = {}) {
     if (token === illustrateToken) syncCloudCases().catch(() => {});
   } finally {
     // 只有自己还是当前轮次时才释放，否则会把新一轮的锁提前打开
-    if (token === illustrateToken) illustrateBusy = false;
+    if (token === illustrateToken) {
+      illustrateBusy = false;
+      setCoverIllustrating(false);
+    }
   }
 }
 
@@ -2312,6 +2379,11 @@ async function illustrateOne(target) {
     return;
   }
   if (redoBusy.has(target)) return;
+  const slot = document.querySelector(`[data-art-target="${target}"]`);
+  if (slot?.dataset.state === "loading") {
+    showToast("这张正在绘制中，稍等片刻…");
+    return;
+  }
   if (!currentCaseKey) {
     const key = await persistCase(currentRecord);
     if (!key) {
@@ -2322,8 +2394,8 @@ async function illustrateOne(target) {
 
   redoBusy.add(target);
   const token = illustrateToken;
-  const slot = document.querySelector(`[data-art-target="${target}"]`);
   const button = slot?.querySelector("[data-redo]");
+  if (slot) slot.dataset.state = "loading";
   if (button) {
     button.disabled = true;
     button.dataset.label = button.textContent;
@@ -2344,12 +2416,30 @@ async function illustrateOne(target) {
       setArtProgress("已重画 1 张");
       showToast("这张已重画。");
     } else if (res.data?.kind === "image-quota") {
+      if (slot) slot.dataset.state = "failed";
       setArtProgress(res.data.message || "配图额度用完了");
       showToast(res.data.message || "配图额度用完了。");
     } else {
+      const recovered = !res.data ? await recoverReadyImage(currentCaseKey, target) : null;
+      if (token !== illustrateToken) return;
+      if (recovered) {
+        fillArtSlot(target, recovered);
+        setArtProgress("已重画 1 张");
+        showToast("这张已重画。");
+        return;
+      }
+      markArtSlot(target, "failed", "没画出来（可再试）");
       showToast(res.data?.message || "这张没画出来，可以再试一次。");
     }
   } catch {
+    const recovered = await recoverReadyImage(currentCaseKey, target);
+    if (token === illustrateToken && recovered) {
+      fillArtSlot(target, recovered);
+      setArtProgress("已重画 1 张");
+      showToast("这张已重画。");
+      return;
+    }
+    markArtSlot(target, "failed", "网络异常（可再试）");
     showToast("网络异常，重画失败。");
   } finally {
     redoBusy.delete(target);
@@ -2734,6 +2824,8 @@ async function requestGenerationStream() {
     return;
   }
   const input = collectGenerationInput();
+  // 开始新一轮生成时取消上一份副本还没画完的配图，避免旧锁挡住新副本配图
+  cancelIllustration();
   const controller = new AbortController();
   inflight = controller;
   const timer = window.setTimeout(() => controller.abort("timeout"), GENERATE_TIMEOUT_MS);
@@ -2832,10 +2924,11 @@ async function requestGenerationStream() {
       persistCase(record)
         .then((key) => {
           if (key) return illustrateCurrent();
+          setArtProgress("副本保存未完成，配图未自动开始（可点「重新生成配图」）");
           return null;
         })
         .catch(() => {
-          /* 保存失败不影响阅读，也不影响已经生成的文字 */
+          setArtProgress("副本保存未完成，配图未自动开始（可点「重新生成配图」）");
         });
       // 人还在这页：已经看见了，别再在切回来时重复提示一次
       lastFinishedShown = Boolean(document.querySelector("#generate-button"));
@@ -2910,6 +3003,8 @@ async function requestGeneration() {
     return;
   }
   const input = collectGenerationInput();
+  // 开始新一轮生成时取消上一份副本还没画完的配图，避免旧锁挡住新副本配图
+  cancelIllustration();
   const controller = new AbortController();
   inflight = controller;
   const timer = window.setTimeout(() => controller.abort("timeout"), GENERATE_TIMEOUT_MS);
@@ -2975,10 +3070,11 @@ async function requestGeneration() {
     persistCase(data.record)
       .then((key) => {
         if (key) return illustrateCurrent();
+        setArtProgress("副本保存未完成，配图未自动开始（可点「重新生成配图」）");
         return null;
       })
       .catch(() => {
-        /* 保存失败不影响阅读 */
+        setArtProgress("副本保存未完成，配图未自动开始（可点「重新生成配图」）");
       });
   } catch (error) {
     if (error?.name === "AbortError" && error?.message === "timeout") setGenerateStatus("timeout", ERROR_TEXT.timeout);
@@ -3940,14 +4036,7 @@ function bindWorkbench() {
   root.querySelectorAll('[data-action="copy"]').forEach((button) => button.addEventListener("click", copyCurrentRecord));
   root.querySelectorAll('[data-action="download"]').forEach((button) => button.addEventListener("click", () => downloadCurrentRecord("md")));
   root.querySelectorAll('[data-action="series"]').forEach((button) => button.addEventListener("click", startSeries));
-  // 配图：手动补画/重画。自动那一轮在生成成功后触发。
-  root.querySelectorAll('[data-action="illustrate"]').forEach((button) =>
-    button.addEventListener("click", () => {
-      illustrateCurrent({ force: true });
-    })
-  );
-  // 单张重画走事件委托（见文件下方 root 上的监听）：
-  // 配图区会被 updatePreview 整块重绘，绑在按钮上的监听会随之消失。
+  // 配图（重新生成配图 / 单张重画）统一走 root 事件委托，避免 refreshArtBlock/updatePreview 重绘后失灵
   // 分享
   root.querySelectorAll('[data-action="share"]').forEach((button) => button.addEventListener("click", shareCurrentCase));
   root.querySelectorAll('[data-action="copy-share"]').forEach((button) => button.addEventListener("click", copyShareLink));
@@ -4027,6 +4116,7 @@ function bindWorkbench() {
 }
 
 function updatePreview(record) {
+  cancelIllustration();
   const isModel = record.source === "model";
   document.querySelector("#draft-label").textContent = isModel
     ? `模型生成 · ${record.id}`
@@ -4533,6 +4623,12 @@ document.addEventListener("click", (event) => {
  * 挂在 root 上只绑一次，节点换多少批都有效。
  */
 root.addEventListener("click", (event) => {
+  const illustrateAll = event.target.closest('[data-action="illustrate"]');
+  if (illustrateAll) {
+    event.preventDefault();
+    illustrateCurrent({ force: true });
+    return;
+  }
   const redo = event.target.closest("[data-redo]");
   if (!redo) return;
   event.preventDefault();
