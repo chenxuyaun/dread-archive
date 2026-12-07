@@ -626,7 +626,7 @@ console.log('== 提示词里的写作约束 ==');
 }
 console.log('== 创作输出（细纲 / TRPG 手卡 / 云章包）==');
 {
-  const { buildCreatorExport, buildNovelOutlineMarkdown, buildTrpgHandoutMarkdown, buildYuncaiStoryPack } = await import(
+  const { buildCreatorExport, buildSeriesCreatorExport, buildNovelOutlineMarkdown, buildTrpgHandoutMarkdown, buildYuncaiStoryPack } = await import(
     '../src/creator-export.mjs'
   );
   const samples = [
@@ -671,6 +671,13 @@ console.log('== 创作输出（细纲 / TRPG 手卡 / 云章包）==');
     const wrapped = buildCreatorExport('yuncai-pack', rec, {});
     check(`${s.genre} 分发器返回合法 JSON`, wrapped.filename.endsWith('.json') && JSON.parse(wrapped.content).format === 'yuncai-story-pack/v1');
   }
+  const s1 = { id: 'CASE-1', genre: 'cultivation', title: '青崖卷一', place: '试剑台', dimension: '宗门洞天', rules: ['规矩甲'], entities: [{ name: '执事' }], endings: [{ title: '破境' }] };
+  const s2 = { id: 'CASE-2', genre: 'cultivation', title: '青崖卷二', place: '古遗迹', dimension: '上古遗境', rules: ['规矩乙'], entities: [{ name: '执事' }, { name: '剑灵' }], endings: [{ title: '飞升' }] };
+  const seriesPack = buildSeriesCreatorExport('yuncai-pack', [s1, s2], {});
+  const seriesParsed = JSON.parse(seriesPack.content);
+  check('系列云章包合并 10 章且去重角色', seriesParsed.chapters.length === 10 && seriesParsed.characters.length === 2);
+  const seriesOutline = buildSeriesCreatorExport('novel-outline', [s1, s2], {});
+  check('系列总纲含第 1 卷与第 2 卷', seriesOutline.content.includes('第 1 卷') && seriesOutline.content.includes('第 2 卷'));
 }
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 process.exit(fail === 0 ? 0 : 1);

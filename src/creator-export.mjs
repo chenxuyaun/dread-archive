@@ -313,3 +313,95 @@ export function buildCreatorExport(kind, record, artMap = {}) {
     content: buildNovelOutlineMarkdown(record),
   };
 }
+
+/**
+ * 整条续作系列的多部曲合并输出（连续卷纲 / 战役手卡 / 合并云章创作包）。
+ */
+export function buildSeriesCreatorExport(kind, seriesRecords = [], artMap = {}) {
+  const list = Array.isArray(seriesRecords) ? seriesRecords.filter(Boolean) : [];
+  if (list.length <= 1) return buildCreatorExport(kind, list[0] || {}, artMap);
+
+  const root = list[0];
+  const baseName = String(root.title || '系列副本').replace(/[\\/:*?"<>|]/g, '_');
+
+  if (kind === 'yuncai-pack') {
+    const mergedChapters = [];
+    const seenChar = new Set();
+    const mergedChars = [];
+    const mergedRules = [];
+    const mergedShots = [];
+    let chapterOffset = 0;
+
+    list.forEach((rec, partIdx) => {
+      const pack = buildYuncaiStoryPack(rec, partIdx === 0 ? artMap : {});
+      for (const r of pack.worldRules) {
+        mergedRules.push(`【第 ${partIdx + 1} 部·${rec.title}】${r}`);
+      }
+      for (const ch of pack.characters) {
+        if (!seenChar.has(ch.name)) {
+          seenChar.add(ch.name);
+          mergedChars.push(ch);
+        }
+      }
+      for (const chap of pack.chapters) {
+        chapterOffset += 1;
+        mergedChapters.push({
+          ...chap,
+          chapter: chapterOffset,
+          title: `第${partIdx + 1}卷 · ${chap.title}`,
+        });
+      }
+      for (const shot of pack.storyboardPrompts) {
+        mergedShots.push({
+          ...shot,
+          shot: `part${partIdx + 1}-${shot.shot}`,
+          title: `第 ${partIdx + 1} 部 · ${shot.title}`,
+        });
+      }
+    });
+
+    const firstPack = buildYuncaiStoryPack(root, artMap);
+    const combined = {
+      ...firstPack,
+      project: {
+        ...firstPack.project,
+        title: `${root.title}（共 ${list.length} 部系列）`,
+      },
+      worldRules: mergedRules,
+      characters: mergedChars,
+      chapters: mergedChapters,
+      storyboardPrompts: mergedShots,
+    };
+    return {
+      kind,
+      label: `云章系列创作包（共 ${list.length} 部）`,
+      filename: `${baseName}-系列${list.length}部-yuncai-pack.json`,
+      mime: 'application/json;charset=utf-8',
+      content: JSON.stringify(combined, null, 2),
+    };
+  }
+
+  if (kind === 'trpg-handout') {
+    const sections = list.map(
+      (rec, i) => `<!-- 第 ${i + 1} 幕 / 共 ${list.length} 幕 -->\n\n${buildTrpgHandoutMarkdown(rec)}`
+    );
+    return {
+      kind,
+      label: `TRPG 系列战役手卡（共 ${list.length} 幕）`,
+      filename: `${baseName}-系列${list.length}幕-TRPG手卡.md`,
+      mime: 'text/markdown;charset=utf-8',
+      content: `# 【TRPG 系列战役】${root.title}（共 ${list.length} 幕）\n\n${sections.join('\n\n---\n\n')}`,
+    };
+  }
+
+  const volumes = list.map(
+    (rec, i) => `## 第 ${i + 1} 卷：${rec.title || `第 ${i + 1} 部`}\n\n${buildNovelOutlineMarkdown(rec)}`
+  );
+  return {
+    kind: 'novel-outline',
+    label: `网文系列总纲（共 ${list.length} 卷）`,
+    filename: `${baseName}-系列${list.length}卷-细纲.md`,
+    mime: 'text/markdown;charset=utf-8',
+    content: `# 《${root.title}》系列多卷细纲（共 ${list.length} 卷）\n\n${volumes.join('\n\n---\n\n')}`,
+  };
+}

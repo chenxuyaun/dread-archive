@@ -4483,7 +4483,24 @@ async function openCreatorStudio() {
     }
   }
 
+  let seriesRecords = [];
+  if (currentCaseKey) {
+    try {
+      const sRes = await api(`/api/cases/${encodeURIComponent(currentCaseKey)}/series?full=1`);
+      const items = (sRes.data?.series || []).map((x) => x.record).filter(Boolean);
+      if (items.length > 1) seriesRecords = items;
+    } catch {
+      /* ignore */
+    }
+  }
+
   let activeKind = "novel-outline";
+  let scope = "single";
+  const currentOut = () =>
+    scope === "series" && seriesRecords.length > 1
+      ? creatorExportMod.buildSeriesCreatorExport(activeKind, seriesRecords, artMap)
+      : creatorExportMod.buildCreatorExport(activeKind, record, artMap);
+
   const mask = document.createElement("div");
   mask.id = "creator-mask";
   mask.className = "welcome-mask";
@@ -4492,7 +4509,7 @@ async function openCreatorStudio() {
   mask.setAttribute("aria-label", "创作输出工坊");
 
   const renderModal = () => {
-    const out = creatorExportMod.buildCreatorExport(activeKind, record, artMap);
+    const out = currentOut();
     mask.innerHTML = `<section class="creator-modal">
       <header class="creator-head">
         <div>
@@ -4505,6 +4522,7 @@ async function openCreatorStudio() {
         <button class="choice-chip ${activeKind === "novel-outline" ? "is-active" : ""}" type="button" role="tab" aria-selected="${activeKind === "novel-outline"}" data-creator-tab="novel-outline">网文章节细纲 (.md)</button>
         <button class="choice-chip ${activeKind === "trpg-handout" ? "is-active" : ""}" type="button" role="tab" aria-selected="${activeKind === "trpg-handout"}" data-creator-tab="trpg-handout">TRPG 主持人手卡 (.md)</button>
         <button class="choice-chip ${activeKind === "yuncai-pack" ? "is-active" : ""}" type="button" role="tab" aria-selected="${activeKind === "yuncai-pack"}" data-creator-tab="yuncai-pack">云章创作包 (.json)</button>
+        ${seriesRecords.length > 1 ? `<button class="choice-chip ${scope === "series" ? "is-active" : ""}" type="button" data-creator-scope>${scope === "series" ? `整条系列（共 ${seriesRecords.length} 部）` : `切换为整条系列（${seriesRecords.length} 部）`}</button>` : ""}
       </div>
       <pre class="creator-preview" tabindex="0">${esc(out.content)}</pre>
       <footer class="creator-foot">
@@ -4537,8 +4555,13 @@ async function openCreatorStudio() {
       renderModal();
       return;
     }
+    if (event.target.closest("[data-creator-scope]")) {
+      scope = scope === "series" ? "single" : "series";
+      renderModal();
+      return;
+    }
     if (event.target.closest("[data-creator-copy]")) {
-      const out = creatorExportMod.buildCreatorExport(activeKind, record, artMap);
+      const out = currentOut();
       try {
         await navigator.clipboard.writeText(out.content);
         showToast(`已复制${out.label}。`);
@@ -4548,7 +4571,7 @@ async function openCreatorStudio() {
       return;
     }
     if (event.target.closest("[data-creator-download]")) {
-      const out = creatorExportMod.buildCreatorExport(activeKind, record, artMap);
+      const out = currentOut();
       downloadText(out.content, out.filename, out.mime);
       showToast(`已导出 ${out.filename}`);
     }
