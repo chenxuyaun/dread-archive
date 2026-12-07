@@ -324,6 +324,40 @@ console.log('== 点「开始生成」 ==');
   const hasStages = await evaluate(`document.querySelectorAll("#console-stages .stage-chip").length > 0`);
   check('阶段提示条出现', hasStages === true);
 
+  /* 切走再回来（用户实际踩到的 bug）：
+     生成请求是全局的，但控制台和按钮是页面局部的。视图重建后如果不恢复，
+     用户看到空白控制台，点按钮又被 inflight 静默挡住 —— 表现为「点了没反应」。
+     这里断言的是：回来之后绝不会停在「按钮可点 + 控制台空白 + 预览没变」这个死状态。 */
+  {
+    const beforeTitle = await evaluate(`document.querySelector("#case-title")?.textContent || ""`);
+    await evaluate(`document.querySelector('[data-nav="cases"]').click()`);
+    await sleep(120);
+    await evaluate(`document.querySelector('[data-nav="workbench"]').click()`);
+    await waitFor('回到工作台', () => evaluate(`!!document.querySelector("#generate-button")`), 10000);
+
+    const back = await evaluate(`(() => {
+      const button = document.querySelector("#generate-button");
+      const box = document.querySelector("#build-console");
+      const body = document.querySelector("#console-body");
+      return {
+        disabled: Boolean(button?.disabled),
+        consoleVisible: Boolean(box && box.hidden === false),
+        consoleText: (body?.textContent || "").trim().length,
+        title: document.querySelector("#case-title")?.textContent || "",
+        status: document.querySelector("#generate-status")?.dataset.state || ""
+      };
+    })()`);
+
+    // 两种都算正常：还在跑（按钮禁用 + 控制台有内容），或者已经完成（状态是终态）
+    const stillRunning = back.disabled === true && back.consoleVisible === true && back.consoleText > 0;
+    const finished = ["success", "error", "timeout", "demo", "malformed"].includes(back.status);
+    check('切走再回来不会卡死在「点了没反应」', stillRunning || finished, JSON.stringify(back));
+    if (stillRunning) {
+      check('回来时控制台是接上的而不是空的', back.consoleText > 0, String(back.consoleText));
+    }
+    void beforeTitle;
+  }
+
   await waitFor(
     '生成完成',
     () => evaluate(`["success","error","timeout","demo","malformed"].includes(document.querySelector("#generate-status")?.dataset.state)`),

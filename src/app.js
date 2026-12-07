@@ -285,6 +285,9 @@ const HISTORY_LIMIT = 30;
 /** ready=null 未探测 / true 已接入 / false 演示模式 */
 let serviceState = { ready: null, model: "" };
 let inflight = null;
+// 用户可能切到别的页面等结果；记住"上一次在后台生成完的标题"
+let lastFinishedTitle = "";
+let lastFinishedShown = false;
 
 /* ─────────────────────────────────────────────────────────────────────
    账号与云端副本
@@ -2377,6 +2380,9 @@ const consoleFeed = {
   raf: 0,
   maxBlocks: 400,
   open: true,
+  // 切到别的页面时 DOM 会被重建，但请求还在跑。
+  // 把已经写过的操作留一份，回来时原样重放，用户看到的是"接上"而不是"重新开始"。
+  history: [],
 };
 
 function consoleBody() {
@@ -2413,6 +2419,7 @@ function openConsole() {
   const stages = document.querySelector("#console-stages");
   if (stages) stages.innerHTML = "";
   consoleFeed.queued = [];
+  consoleFeed.history = [];
   if (consoleFeed.raf) {
     cancelAnimationFrame(consoleFeed.raf);
     consoleFeed.raf = 0;
@@ -2429,14 +2436,24 @@ function openConsole() {
 function consoleEnqueue(op) {
   if (!consoleFeed.open) return;
   consoleFeed.queued.push(op);
+  consoleFeed.history.push(op);
+  // 只留最近若干条：历史是给"切回来重放"用的，不是日志归档
+  if (consoleFeed.history.length > 600) {
+    consoleFeed.history.splice(0, consoleFeed.history.length - 600);
+  }
   if (!consoleFeed.raf) consoleFeed.raf = requestAnimationFrame(flushConsole);
 }
 
 function flushConsole() {
   consoleFeed.raf = 0;
-  const body = consoleBody();
   const queued = consoleFeed.queued;
   consoleFeed.queued = [];
+  renderConsoleOps(queued);
+}
+
+/** 把一批操作写进控制台 DOM；重放历史时也走这里，保证两边长得一样 */
+function renderConsoleOps(queued) {
+  const body = consoleBody();
   if (!body || !queued.length) return;
 
   const elapsed = () => `${((performance.now() - consoleFeed.startedAt) / 1000).toFixed(1)}s`;
@@ -2498,6 +2515,59 @@ function flushConsole() {
   body.scrollTop = body.scrollHeight;
 }
 
+/** 把历史重画一遍：切走再回来时，控制台要接上而不是空着 */
+function replayConsole() {
+  const body = consoleBody();
+  if (!body) return;
+  body.textContent = "";
+  if (!consoleFeed.history.length) return;
+  renderConsoleOps(consoleFeed.history.slice());
+}
+
+/**
+ * 回到工作台时把生成状态接回来。
+ *
+ * 背景：生成请求是全局的（一个 inflight），但控制台和按钮是页面局部的。
+ * 用户切到别的页面时 DOM 被重建，请求还在跑——不恢复的话，
+ * 他看到的是一份空白的控制台，点按钮又被 inflight 静默挡住，
+ * 表现就是"点了没反应"。
+ */
+function restoreGenerationUi() {
+  const button = document.querySelector("#generate-button");
+  if (!button) return;
+
+  if (inflight) {
+    const box = document.querySelector("#build-console");
+    if (box) {
+      box.hidden = false;
+      box.dataset.collapsed = "false";
+    }
+    replayConsole();
+    const startedAt = consoleFeed.startedAt;
+    const elapsed = startedAt ? Math.round((performance.now() - startedAt) / 1000) : 0;
+    setGenerating(
+      true,
+      elapsed
+        ? `上一次生成还在进行（已 ${elapsed} 秒），等它结束或点「取消」。`
+        : "上一次生成还在进行，等它结束或点「取消」。"
+    );
+    // 计时器在切页面时可能已被 stop，接回来
+    if (startedAt && !consoleFeed.timer) {
+      consoleFeed.timer = window.setInterval(() => {
+        const el = consoleTimerEl();
+        if (el) el.textContent = `${((performance.now() - consoleFeed.startedAt) / 1000).toFixed(1)}s`;
+      }, 100);
+    }
+    return;
+  }
+
+  // 不在生成中：如果离开期间已经生成完，回来时告诉用户结果在哪
+  if (lastFinishedTitle && !lastFinishedShown) {
+    lastFinishedShown = true;
+    showToast(`上次生成已完成：${lastFinishedTitle}，已存进「我的副本」。`);
+  }
+}
+
 function consoleLog(text, level = "info") {
   consoleEnqueue({ kind: "log", text, level });
 }
@@ -2526,7 +2596,12 @@ function consoleStage(label, detail) {
  * 失败或服务端不支持流式时，退回原来的非流式接口，功能不降级。
  */
 async function requestGenerationStream() {
-  if (inflight) return;
+  if (inflight) {
+    // 静默 return 会表现成"按钮点了没反应"。这里必须说一句，并把控制台露出来
+    showToast("上一次生成还没结束，等它完成或点「取消」。");
+    revealConsole();
+    return;
+  }
   const input = collectGenerationInput();
   const controller = new AbortController();
   inflight = controller;
@@ -2607,6 +2682,9 @@ async function requestGenerationStream() {
 
     if (donePayload?.record) {
       const record = donePayload.record;
+      // 用户可能已经切到别的页面：等它回来再告诉他结果在哪
+      lastFinishedTitle = record.title || "新副本";
+      lastFinishedShown = false;
       currentRecord = record;
       currentCaseKey = null;
       updatePreview(record);
@@ -2628,6 +2706,8 @@ async function requestGenerationStream() {
         .catch(() => {
           /* 保存失败不影响阅读，也不影响已经生成的文字 */
         });
+      // 人还在这页：已经看见了，别再在切回来时重复提示一次
+      lastFinishedShown = Boolean(document.querySelector("#generate-button"));
       return;
     }
 
@@ -2692,7 +2772,12 @@ function setGenerating(on, message = "") {
 
 /** 真正调用生成服务 */
 async function requestGeneration() {
-  if (inflight) return;
+  if (inflight) {
+    // 静默 return 会表现成"按钮点了没反应"。这里必须说一句，并把控制台露出来
+    showToast("上一次生成还没结束，等它完成或点「取消」。");
+    revealConsole();
+    return;
+  }
   const input = collectGenerationInput();
   const controller = new AbortController();
   inflight = controller;
@@ -3683,7 +3768,11 @@ function bindWorkbench() {
   // 生成状态条上的两个动作：重试 / 取消
   root.querySelectorAll('[data-action="retry-generate"]').forEach((button) =>
     button.addEventListener("click", () => {
-      if (inflight) return;
+      if (inflight) {
+        showToast("上一次生成还没结束，等它完成或点「取消」。");
+        revealConsole();
+        return;
+      }
       requestGenerationStream();
     })
   );
@@ -3733,6 +3822,9 @@ function bindWorkbench() {
 
   // 每次重绘后把服务状态刷回界面（徽标、脚注、演示横幅）
   reflectServiceState();
+
+  // 视图是重建的，但生成请求是全局的：切回来要把进度和结果接上
+  restoreGenerationUi();
 }
 
 function updatePreview(record) {
@@ -4313,6 +4405,7 @@ maybeRenderShareView()
   // 把参数从地址栏去掉，避免刷新时重复提示
   window.history.replaceState({}, "", window.location.pathname);
 })();
+
 
 
 
