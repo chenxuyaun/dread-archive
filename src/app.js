@@ -1199,7 +1199,7 @@ function endingCollectionMarkup() {
     .map((item) => {
       const unlocked = seen.has(item.title);
       return `<li class="ending-cell" data-unlocked="${unlocked ? "yes" : "no"}">
-        <span class="ending-cell-title">${unlocked ? esc(item.title || "未命名结局") : "？？？"}</span>
+        <span class="ending-cell-title">${unlocked ? esc(item.title || "未命名结局") : "待试玩解锁"}</span>
         <span class="ending-cell-cond">${esc(item.condition || "达成条件未记录")}</span>
       </li>`;
     })
@@ -1317,7 +1317,7 @@ async function loadCaseCollection() {
     }
     box.hidden = false;
     box.innerHTML =
-      `<div class="preview-collection-head"><span>结局图鉴</span><small>${unlockedTitles.length} / ${endings.length}</small></div>` +
+      `<div class="preview-collection-head"><span>结局图鉴</span><small>${unlockedTitles.length} / ${endings.length}${unlockedTitles.length ? "" : " · 点试玩解锁"}</small></div>` +
       endingCollectionMarkup() +
       (bestLineText() ? `<p class="preview-best">${esc(bestLineText())}</p>` : "");
   } catch {
