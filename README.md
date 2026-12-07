@@ -1225,8 +1225,7 @@ const graceYesterday = challengeDay === yesterday && beijingMinuteOfDay() < 10;
   但总时长受上游模型限制；换非推理模型可降到 20–40 秒，属于部署侧选择。
 - **备份不防磁盘故障**：备份和源库在同一块盘上（`/srv/dread-archive-backups`），
   盘坏了两个一起没。异地备份需要另找一个存储目标，目前没做。
-- **没有密码找回**：没有邮件服务，忘了密码只能由管理员在服务器上跑
-  `tools/reset-password.mjs`。要做得先有发信通道。
+
 
 ### 说清楚边界，而不是简单写"没做"
 
@@ -1255,6 +1254,7 @@ AGPL-3.0。可以自由使用、修改、分发；如果把修改后的版本部
 在线版：https://horror.yuncai.site
 
 社区：[LINUX DO](https://linux.do)
+
 
 
 
