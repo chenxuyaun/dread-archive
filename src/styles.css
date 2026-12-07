@@ -2330,3 +2330,24 @@ body[data-share-mode="true"] .preview-panel {
 .play-endings small { color: #7f9098; font: 10.5px var(--serif); }
 
 
+/* 顶层题材选择：让高武与修仙从创作入口开始拥有各自的视觉身份。 */
+.genre-picker { margin-top: 12px; }
+.genre-picker-heading { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 7px; color: #eadbd7; font: 500 14px var(--serif); }
+.genre-picker-heading small { color: #a98e91; font: 9px/1.2 var(--mono); letter-spacing: .12em; }
+.genre-card-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
+.genre-card { position: relative; display: flex; min-width: 0; min-height: 92px; flex-direction: column; align-items: flex-start; justify-content: flex-end; gap: 3px; padding: 10px 11px; overflow: hidden; border: 1px solid rgba(155,105,107,.46); border-radius: 2px; background: #171316; color: #f0e5e0; text-align: left; cursor: pointer; }
+.genre-card::before { position: absolute; inset: 0; background: linear-gradient(90deg,rgba(8,8,11,.82),rgba(8,8,11,.32)),linear-gradient(0deg,rgba(8,8,11,.76),transparent 85%),var(--genre-image) center 48%/cover; content: ""; opacity: .8; transition: transform .24s ease,opacity .24s ease; }
+.genre-card:hover::before,.genre-card[aria-pressed="true"]::before { transform: scale(1.04); opacity: 1; }
+.genre-card[aria-pressed="true"] { border-color: #df8d75; box-shadow: inset 0 0 0 1px rgba(238,171,135,.4),0 0 14px rgba(194,107,79,.16); }
+.genre-card:focus-visible { outline: 2px solid #e3aa83; outline-offset: 2px; }
+.genre-card-icon,.genre-card strong,.genre-card small { position: relative; z-index: 1; }
+.genre-card-icon { display: grid; width: 23px; height: 23px; place-items: center; margin-bottom: 1px; color: #e8b99a; }
+.genre-card-icon svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.genre-card strong { font: 600 14px/1.2 var(--serif); }
+.genre-card small { max-width: 100%; color: #e1d4d0; font: 10px/1.35 var(--serif); }
+@media (max-width: 620px) {
+  .genre-card-grid { gap: 6px; }
+  .genre-card { min-height: 88px; padding: 8px; }
+  .genre-card strong { font-size: 12px; }
+  .genre-card small { font-size: 9px; }
+}

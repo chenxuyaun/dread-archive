@@ -1,7 +1,7 @@
 /**
  * imagery.mjs —— 副本配图生成。
  *
- * 一个副本配几张图：场景 1 张 + 怪物/实体若干张。缺了图，副本只有字，读起来是"不完整"的。
+ * 一个副本配几张图：场景 1 张 + 角色/实体若干张。缺了图，副本只有字，读起来是"不完整"的。
  *
  * 设计取舍：
  *   1. **不放在 /api/generate 里**。文字 90 秒、每张图 30 秒量级，
@@ -50,6 +50,11 @@ const DIMENSION_VISUAL = {
   时间夹层: 'several eras layered in one room, furniture from different decades',
   规则层: 'mundane room covered in posted notices and rules, oppressive order',
   异界层: 'terrain outside the real world, visible boundary, unseasonal light',
+  现代都市: 'contemporary Chinese megacity, elevated roads, transit hubs, public facilities, realistic present-day details',
+  武道秘境: 'martial trial realm, training arena, carved stone, measurable qi patterns, readable combat space',
+  凡俗界: 'ancient Chinese market town beside a mountain range, ordinary people and subtle cultivation traces',
+  宗门洞天: 'Chinese cultivation sect sanctuary, halls, spirit fields, mountain courtyard and visible formation lines',
+  上古遗境: 'ancient Chinese cultivation ruins, worn inscriptions, broken artifacts and a coherent formation layout',
 };
 
 const STYLE_VISUAL = {
@@ -58,17 +63,29 @@ const STYLE_VISUAL = {
   克苏鲁: 'cosmic horror, non-euclidean architecture, muted teal and grey',
   无限流: 'liminal space, endless corridor, fluorescent light, dread',
   自定义: 'atmospheric horror',
+  现代武道: 'modern Chinese urban martial arts, grounded cinematic action, contemporary city lights',
+  赛博武道: 'near-future Chinese city, martial energy effects, restrained neon and grounded technology',
+  热血竞技: 'high-stakes martial tournament, athletic fighters, dramatic arena lighting',
+  城市暗战: 'modern city power struggle, covert operation, realistic urban night scene',
+  古典仙侠: 'classical Chinese xianxia, mountain sect, restrained jade and gold spiritual energy',
+  东方玄幻: 'Chinese eastern fantasy, ancient landscapes, cultivation artifacts, cinematic scale',
+  水墨志怪: 'Chinese ink-inspired fantasy concept art, misted mountains, mineral pigments, elegant brush texture',
+  山海异闻: 'mythic Chinese mountains and strange beasts, ancient geography, richly detailed fantasy illustration',
 };
 
 /** 通用负面/风格尾巴 */
-const TAIL =
-  'atmospheric horror concept art, cinematic lighting, muted desaturated palette, ' +
-  'high detail, 35mm film grain, no text, no watermark, no logo, no caption, no UI';
+const GENRE_TAIL = {
+  horror: 'atmospheric horror concept art, cinematic lighting, muted desaturated palette, high detail, 35mm film grain',
+  urban_martial: 'modern Chinese high martial fantasy concept art, cinematic realism, slate and amber palette, readable action, high detail',
+  cultivation: 'Chinese xianxia cultivation fantasy concept art, cinematic painterly detail, jade and warm gold palette, high detail',
+};
+const TAIL = 'no text, no watermark, no logo, no caption, no UI';
 
 function baseStyle(record) {
   const style = STYLE_VISUAL[record.style] || STYLE_VISUAL['中式恐怖'];
   const dimension = DIMENSION_VISUAL[record.dimension] || DIMENSION_VISUAL['现实层'];
-  return `${style}, ${dimension}`;
+  const genreTail = GENRE_TAIL[record.genre] || GENRE_TAIL.horror;
+  return `${style}, ${dimension}, ${genreTail}`;
 }
 
 /**
@@ -85,7 +102,7 @@ export function buildImagePrompt(record, target) {
     return [
       `Wide establishing shot of ${scene}.`,
       base + '.',
-      `Mood: ${String(record.fear || '记忆与身份')}.`,
+      `Story driver: ${String(record.fear || '记忆与身份')}.`,
       hint ? `Scene context: ${hint}` : '',
       TAIL,
     ]
@@ -100,12 +117,12 @@ export function buildImagePrompt(record, target) {
     const form = String(entity.form || '').slice(0, 120);
     const behavior = String(entity.behavior || '').slice(0, 80);
     return [
-      `Horror entity concept art: ${entity.name}, located in ${scene}.`,
+      `Character or creature concept art: ${entity.name}, located in ${scene}.`,
       form ? `Appearance: ${form}.` : '',
       behavior ? `Behavior hint: ${behavior}.` : '',
       base + '.',
       'Single subject, centered, full body readable at thumbnail size.',
-      'Unsettling but not gory.',
+      record.genre === 'cultivation' ? 'Mythic and elegant, not horror-coded.' : record.genre === 'urban_martial' ? 'Dynamic and grounded, no gore.' : 'Unsettling but not gory.',
       TAIL,
     ]
       .filter(Boolean)
@@ -131,7 +148,7 @@ export function planImages(record, maxImages) {
   const targets = [{ target: 'scene', kind: '场景', label: `${record.place || '副本'} · 场景` }];
   const entities = Array.isArray(record.entities) ? record.entities : [];
   entities.slice(0, Math.max(0, maxImages - 1)).forEach((entity, index) => {
-    targets.push({ target: `entity-${index}`, kind: '怪物', label: entity.name || `实体 ${index + 1}` });
+    targets.push({ target: `entity-${index}`, kind: record.genre === 'horror' || !record.genre ? '怪物' : '角色/实体', label: entity.name || `实体 ${index + 1}` });
   });
   return targets.slice(0, maxImages);
 }

@@ -23,6 +23,8 @@ const icon = (name) => {
     pulse: '<path d="M3 12h4l2.2-6 4.2 12 2.1-6H21"/>',
     book: '<path d="M4 5c2.8-1.2 5.3-.8 8 1.2V20c-2.7-2-5.2-2.4-8-1.2zM20 5c-2.8-1.2-5.3-.8-8 1.2V20c2.7-2 5.2-2.4 8-1.2z"/>',
     link: '<path d="M10 13.5a3.5 3.5 0 0 0 5 0l3-3a3.5 3.5 0 0 0-5-5l-1.5 1.5"/><path d="M14 10.5a3.5 3.5 0 0 0-5 0l-3 3a3.5 3.5 0 0 0 5 5L12.5 17"/>',
+    martial: '<path d="M3 20h18M5 20v-7l3-3 4 3 4-5 3 2v10M8 10V5l4-2 4 2v3"/><path d="M10 7h4M12 5v4"/>',
+    cultivation: '<path d="m3 20 6-9 3 4 3-7 6 12H3Z"/><path d="M8 7c1.1-1.8 2.4-2.7 4-2.7S14.9 5.2 16 7M10 19c.5-2 1.2-3 2-3s1.5 1 2 3"/>',
   };
   return `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[name] || paths.file}</svg>`;
 };
@@ -213,15 +215,49 @@ const sampleExtras = {
 records.forEach((record) => Object.assign(record, sampleExtras[record.id] || {}));
 
 const fearSources = ["记忆与身份", "时间与因果", "空间与方向", "生态与生物", "经济与交易", "社会与制度", "信仰与仪式", "认知与现实"];
-const scenarioTypes = [
-  { name: "生存种田", icon: "seed" },
-  { name: "恐怖探索", icon: "eye" },
-  { name: "规则怪谈", icon: "book" },
-  { name: "解谜推理", icon: "pulse" },
-  { name: "诡异都市", icon: "layers" },
-];
-const fearLevels = ["微恐", "惊悚", "致郁", "极致"];
-const dimensionOptions = ["现实层", "镜像层", "梦境层", "时间夹层", "规则层", "异界层"];
+const genreProfiles = {
+  horror: {
+    id: "horror", name: "恐怖怪谈", icon: "moon", image: "/assets/covers/clocktower.webp", description: "规则、异常与隐藏真相驱动的怪谈副本",
+    sourceLabel: "恐怖来源", sources: fearSources, places: ["钟楼废墟", "荒弃校园", "地下长廊", "废弃婚堂", "失电街区"],
+    tasks: ["寻找遗失的钥匙", "寻找失踪居民", "收集特殊种子", "修复生产设施", "完成特殊交易", "调查异常生态", "建立临时据点"],
+    types: ["恐怖探索", "规则怪谈", "解谜推理", "诡异都市", "生存种田"], styles: ["中式恐怖", "日式怪谈", "克苏鲁", "无限流", "自定义", "都市怪谈"],
+    dimensions: ["现实层", "镜像层", "梦境层", "时间夹层", "规则层", "异界层"],
+    defaults: { dimension: "现实层", place: "钟楼废墟", fear: "记忆与身份", task: "寻找遗失的钥匙", type: "恐怖探索", style: "中式恐怖" },
+  },
+  urban_martial: {
+    id: "urban_martial", name: "都市高武", icon: "martial", image: "/assets/genres/urban-high-martial.webp", description: "现代城市秩序与可量化武道力量交锋",
+    sourceLabel: "核心冲突", sources: ["武道等级差", "异兽灾害", "势力争夺", "资源配给", "执法边界", "秘境失控"],
+    places: ["超凡者训练中心", "旧城区地下擂台", "异兽隔离区", "城市防线哨站", "武道学院演武场", "秘境应急入口"],
+    tasks: ["护送觉醒者撤离", "查明异兽入侵源头", "争夺限量修炼资源", "完成武馆晋级试炼", "封闭失控秘境入口", "取回行动记录与证据"],
+    types: ["城市调查", "武道试炼", "异兽生存", "势力博弈", "秘境探索"], styles: ["现代武道", "赛博武道", "热血竞技", "城市暗战"],
+    dimensions: ["现代都市", "武道秘境", "异界层", "时间夹层", "镜像层", "现实层"],
+    defaults: { dimension: "现代都市", place: "超凡者训练中心", fear: "武道等级差", task: "完成武馆晋级试炼", type: "武道试炼", style: "现代武道" },
+  },
+  cultivation: {
+    id: "cultivation", name: "修仙玄幻", icon: "cultivation", image: "/assets/genres/cultivation-xianxia.webp", description: "功法、境界、因果与天地灵脉构成修行世界",
+    sourceLabel: "核心因果", sources: ["功法反噬", "宗门因果", "灵脉枯竭", "法器认主", "境界瓶颈", "上古禁制"],
+    places: ["青崖宗外门", "云海试剑台", "废弃灵石矿脉", "上古洞府入口", "边境修士坊市", "封印古战场"],
+    tasks: ["护送灵药返回宗门", "查明灵脉枯竭原因", "通过外门晋升试炼", "寻回失落的本命法器", "破解洞府禁制取回玉简", "完成师门交付的因果委托"],
+    types: ["宗门试炼", "洞府探秘", "修行突破", "因果调查", "秘境生存"], styles: ["古典仙侠", "东方玄幻", "水墨志怪", "山海异闻"],
+    dimensions: ["凡俗界", "宗门洞天", "上古遗境", "异界层", "时间夹层", "梦境层"],
+    defaults: { dimension: "凡俗界", place: "青崖宗外门", fear: "功法反噬", task: "通过外门晋升试炼", type: "宗门试炼", style: "古典仙侠" },
+  },
+};
+const genreCardMarkup = (selected) => `<section class="genre-picker" aria-label="选择题材"><div class="genre-picker-heading"><span>选择副本题材</span><small>WORLD / 01</small></div><div class="genre-card-grid">${Object.values(genreProfiles).map((genre) => `<button class="genre-card" type="button" data-group="genre" data-value="${genre.id}" aria-pressed="${selected === genre.id}" style="--genre-image:url('${genre.image}')"><span class="genre-card-icon">${icon(genre.icon)}</span><strong>${esc(genre.name)}</strong><small>${esc(genre.description)}</small></button>`).join("")}</div></section>`;
+const difficultyKeys = ["mild", "thriller", "gloomy", "nightmare"];
+const difficultyNamesByGenre = {
+  horror: { mild: "微恐", thriller: "惊悚", gloomy: "致郁", nightmare: "极致" },
+  urban_martial: { mild: "入门", thriller: "进阶", gloomy: "危局", nightmare: "绝境" },
+  cultivation: { mild: "初窥", thriller: "精进", gloomy: "险境", nightmare: "绝境" },
+};
+const difficultyLabelsByGenre = {
+  horror: { mild: "新手·微恐", thriller: "普通·惊悚", gloomy: "困难·致郁", nightmare: "噩梦·极致" },
+  urban_martial: { mild: "入门·低压", thriller: "进阶·标准", gloomy: "高压·危局", nightmare: "极限·绝境" },
+  cultivation: { mild: "初窥·稳步", thriller: "精进·常规", gloomy: "险境·高压", nightmare: "绝境·极限" },
+};
+const difficultyIdFromRecord = (record = {}) => record.difficultyId || ({ 微恐: "mild", 惊悚: "thriller", 致郁: "gloomy", 困难: "gloomy", 极致: "nightmare" }[record.difficulty] || "mild");
+const difficultyNameFor = (genre, id) => difficultyNamesByGenre[genre]?.[id] || difficultyNamesByGenre.horror[id] || "微恐";
+const difficultyDisplayLabel = (record = {}) => difficultyLabelsByGenre[record.genre || "horror"]?.[difficultyIdFromRecord(record)] || record.difficulty || "微恐";
 const dimensionDescriptions = {
   "现实层": "异常藏在熟悉的日常细节里，线索可通过现场记录核实。",
   "镜像层": "现实地点有对应的镜像空间，细节差异会留下通路线索。",
@@ -229,6 +265,11 @@ const dimensionDescriptions = {
   "时间夹层": "同一地点叠着不同时间片段，观察前后差异即可找到线索。",
   "规则层": "空间由一组可查明的行为规则维持，理解规则就能推断出口。",
   "异界层": "地点位于现实边界之外，但仍遵循可观察、可记录的规律。",
+  "现代都市": "武道力量进入城市生活，公共秩序、技术设施与超凡者共同影响行动。",
+  "武道秘境": "试炼空间按武学、场地和能量条件运行，招式与破绽都能观察验证。",
+  "凡俗界": "修行者隐于世俗生活，灵脉、宗族与坊市共同构成因果网络。",
+  "宗门洞天": "门规、师承、阵法与修为维持一处可探索的宗门空间。",
+  "上古遗境": "遗迹禁制仍按阵眼、灵气周期和修为门槛运转。",
 };
 const dimensionMechanisms = {
   "现实层": "日常规律仍然成立，异常只改变局部细节。",
@@ -237,12 +278,13 @@ const dimensionMechanisms = {
   "时间夹层": "钟声触发时间片段切换，同一物件能帮助比对先后变化。",
   "规则层": "空间依照明确规则变化，记录行动就能推断出口。",
   "异界层": "异界区域有可观察的边界，跟踪环境变化能找到回程路径。",
+  "现代都市": "境界和招式条件受城市制度、能量资源与公共设施共同限制。",
+  "武道秘境": "招式起手和场地磨损暴露出破绽，利用限制才能通过试炼。",
+  "凡俗界": "灵气沿灵脉周期流动，宗门承诺和世俗身份也会改变可选路径。",
+  "宗门洞天": "阵法依照阵眼与时辰运转，门规决定身份可进入的区域。",
+  "上古遗境": "禁制依照阵眼、灵气周期和修为门槛运转。",
 };
 const caseSizes = ["小型副本", "中型副本", "大型副本"];
-const styleOptions = ["中式恐怖", "日式怪谈", "克苏鲁", "无限流", "自定义"];
-const locationOptions = ["钟楼废墟", "荒弃校园", "地下长廊", "废弃婚堂", "失电街区"];
-const taskOptions = ["寻找遗失的钥匙", "寻找失踪居民", "收集特殊种子", "修复生产设施", "完成特殊交易", "调查异常生态", "建立临时据点"];
-const fearLevelLabels = { 微恐: "新手·微恐", 惊悚: "普通·惊悚", 致郁: "困难·致郁", 极致: "噩梦·极致" };
 
 /**
  * 每个难度会生成多大的档案。
@@ -258,12 +300,74 @@ const fearLevelShapes = {
 };
 
 function difficultyShapeText(level) {
-  const shape = fearLevelShapes[level] || fearLevelShapes["微恐"];
-  return `规则 ${shape.rules} 条 · 怪物 ${shape.entities} 个 · 抉择 ${shape.choices} 条 · 结局 ${shape.endings} 个`;
+  const shape = fearLevelShapes[difficultyNameFor("horror", level)] || fearLevelShapes[level] || fearLevelShapes["微恐"];
+  return `规则 ${shape.rules} 条 · 实体 ${shape.entities} 个 · 抉择 ${shape.choices} 条 · 结局 ${shape.endings} 个`;
 }
-let currentSettings = { type: ["恐怖探索"], level: "微恐", size: "中型副本", style: "中式恐怖", dimension: "现实层" };
+let currentSettings = { genre: "horror", type: ["恐怖探索"], level: "mild", size: "中型副本", style: "中式恐怖", dimension: "现实层", place: "钟楼废墟", fear: "记忆与身份", task: "寻找遗失的钥匙" };
 let currentRecord = structuredClone(records[0]);
 let toastTimer;
+
+function settingsFromRecord(record = {}) {
+  const profile = genreProfiles[record.genre] || genreProfiles.horror;
+  const dimension = profile.dimensions.includes(record.dimension) ? record.dimension : profile.defaults.dimension;
+  return {
+    genre: profile.id,
+    type: String(record.type || profile.defaults.type).split(" · "),
+    level: difficultyIdFromRecord(record),
+    size: record.size || "中型副本",
+    style: profile.styles.includes(record.style) ? record.style : profile.defaults.style,
+    dimension,
+    place: profile.places.includes(record.place) ? record.place : profile.defaults.place,
+    fear: profile.sources.includes(record.fear) ? record.fear : profile.defaults.fear,
+    task: profile.tasks.includes(record.task) ? record.task : profile.defaults.task,
+  };
+}
+
+function genrePreviewRecord(profile) {
+  if (profile.id === "horror") return structuredClone(records[0]);
+  const dimension = profile.defaults.dimension;
+  const martial = profile.id === "urban_martial";
+  return {
+    ...records[0], id: `PREVIEW-${profile.id}`, genre: profile.id,
+    title: martial ? "第七号训练场" : "云海试剑台",
+    place: profile.defaults.place, dimension, fear: profile.defaults.fear, task: profile.defaults.task,
+    type: profile.defaults.type, style: profile.defaults.style,
+    image: profile.image, label: `${profile.name} · 题材预览`,
+    intro: martial
+      ? "夜间训练结束后，武道学院的林教练发现第七号场地的计分屏仍在刷新。最后一名学员的成绩每隔九分钟上升一阶，门禁记录却显示场内无人。你需要在巡查队到来前查清原因。"
+      : "外门弟子沈砚奉命去云海试剑台取回一枚断裂的玉简。每当山风穿过三座石环，台阶上的阵纹就会亮起一层；昨夜留守弟子的名牌仍挂在入口，灵灯却少了一盏。",
+    mechanism: martial
+      ? "训练场的模拟阵列每九分钟重置一次，计分屏记录的是阵列上一轮残留的气劲。关闭主阵会停止刷新，但必须先从地面刻痕找出安全断路顺序。"
+      : "试剑台的三座石环按风向依次聚拢灵气，玉简每次只显出一行阵纹。若按错误次序注入灵力，石阶会退回入口；日影和石环缺口可以验证当前顺序。",
+    truth: martial
+      ? "阵列保留了毕业学员最后一次演练数据，维修人员为省时跳过了清空步骤。残余气劲持续喂给计分屏，误把空场识别成新的挑战者。"
+      : "沈砚的师兄曾在试剑台留下未完成的护阵誓约。玉简每次显出一行，是誓约阵眼按风向依次校验；缺失的灵灯对应他没有归还的本命灯芯。",
+    rules: martial
+      ? ["计分屏跳阶时先记录地面三道气劲刻痕。", "主阵未停前不要同时触碰两侧铜柱。", "巡查门禁亮红灯时沿灰线退出训练区。"]
+      : ["石环缺口朝向山谷时，只能向玉简注入一缕灵力。", "阵纹亮到第三层后先核对日影，再踏上石阶。", "入口灵灯少于三盏时不可触碰正中的剑柄。"],
+    entities: martial
+      ? [{ name: "复演武者", form: "训练阵列投射出的半透明人影，护腕亮起时会复现上次学员的起手动作。", behavior: "沿场地边缘重复同一套进攻，收势后停顿两秒。", tell: "右肩蓄力比左肩早半拍，地面刻痕也指向它的攻击侧。" }]
+      : [{ name: "守阵剑侍", form: "石台边的青衣剑侍由阵纹凝成，衣袖下露出一截缺口相同的旧剑穗。", behavior: "只在石环转亮后移动，沿顺时针方向巡过三座阵眼。", tell: "它经过西侧阵眼时，剑穗会短暂朝逆风方向垂下。" }],
+    reward: martial ? "训练阵列的完整行动记录与一枚武馆徽章" : "记有护阵次序的玉简与一枚旧剑穗",
+    cost: martial ? "离场后一天内无法稳定输出全力一击" : "离开后本命灵力会暂时与试剑台保持共鸣",
+    keyChoices: martial
+      ? [{ choice: "先关掉主阵保存现场，还是立刻切断能量供给", consequence: "保存会留下完整证据但让复演武者再行动一轮；断能能保护巡查队，却会损坏训练记录。" }]
+      : [{ choice: "先补上玉简缺失的阵纹，还是带着现有线索退出", consequence: "补纹有机会让剑侍停下，但会消耗本命灵力；先退出能保住修为，却无法取回完整誓约。" }],
+    endings: martial
+      ? [
+          { title: "阵列归零", condition: "看清情报并按战术行动后关闭主阵", text: "最后一道气劲散去，计分屏停在毕业学员留下的成绩。你把行动记录交给学院，巡查队撤下封锁线，场地终于恢复正常。" },
+          { title: "空场挑战者", condition: "冒进强攻主阵并让复演继续", text: "红灯熄灭时阵列也停止了，但训练记录被一并清空。第二天学院通报系统故障，只有你的护腕上留着一道无法解释的灼痕。" },
+        ]
+      : [
+          { title: "誓约归位", condition: "悟出阵眼次序并依照功法补全玉简", text: "石环一座座沉入云海，玉简补出师兄留下的最后一笔。守阵剑侍收剑退回石台，你带着完整誓约返回宗门。" },
+          { title: "灵力留痕", condition: "冒进强行破阵并带走残缺玉简", text: "洞天把你送回入口，玉简只剩半页。剑侍没有追来，但你的灵力每逢山风转向都会短暂回应远处的阵铃。" },
+        ],
+    source: "preview",
+  };
+}
+
+// 新题材各附一份可试玩样章，让用户能先看结构与手感，再决定要不要生成。
+records.push(genrePreviewRecord(genreProfiles.urban_martial), genrePreviewRecord(genreProfiles.cultivation));
 
 /* ─────────────────────────────────────────────────────────────────────
    生成服务接入
@@ -1002,8 +1106,8 @@ function welcomeMarkup() {
       <p class="welcome-kicker">THE DREAD ARCHIVE</p>
       <h2 id="welcome-title">这站不只是"生成一段文字"</h2>
       <ul class="welcome-list">
-        <li><span class="welcome-num">01</span><div><strong>生成副本档案</strong><p>选几个参数，拿到入场规则、异常机制、怪物、多结局——能直接开团。</p></div></li>
-        <li><span class="welcome-num">02</span><div><strong>配图与试玩</strong><p>给场景和怪物配图；然后亲手玩一遍，理智/时间/线索三条资源，选错会输。</p></div></li>
+        <li><span class="welcome-num">01</span><div><strong>生成副本档案</strong><p>选择恐怖怪谈、都市高武或修仙玄幻，生成可验证的机制、角色、抉择与多结局。</p></div></li>
+        <li><span class="welcome-num">02</span><div><strong>配图与试玩</strong><p>为场景和角色配图，再亲手推进副本；资源与行动会改变结局，选择序列可稳定回放。</p></div></li>
         <li><span class="welcome-num">03</span><div><strong>记录与每日副本</strong><p>每局都会记下来，可回放、可收集结局；每天还有一份全站共玩的挑战。</p></div></li>
       </ul>
       <div class="welcome-actions">
@@ -1067,6 +1171,17 @@ let challengeDay = null;
 let playBest = null;
 
 const PLAY_KIND_LABEL = { best: "最好结局", normal: "勉强离开", bad: "空手而归", lost: "理智归零" };
+
+function playResourceLabels(record) {
+  if (record?.genre === "urban_martial") return { sanity: "战意", clue: "情报", rule: "战术" };
+  if (record?.genre === "cultivation") return { sanity: "心神", clue: "悟机", rule: "法则" };
+  return { sanity: "理智", clue: "线索", rule: "规矩" };
+}
+
+function playKindLabel(kind, record) {
+  if (kind === "lost") return `${playResourceLabels(record).sanity}耗尽`;
+  return PLAY_KIND_LABEL[kind] || kind || "结算";
+}
 
 /**
  * 结局收集。
@@ -1154,9 +1269,10 @@ async function loadSeriesChain() {
 /** 个人最佳那一行 */
 function bestLineText() {
   if (!playBest) return "";
-  const kind = PLAY_KIND_LABEL[playBest.endingKind] || playBest.endingKind;
+  const resources = playResourceLabels(currentRecord);
+  const kind = playKindLabel(playBest.endingKind, currentRecord);
   const title = playBest.endingTitle || kind;
-  return `个人最佳：${title}（${kind}）· 线索 ${playBest.clue} · ${playBest.turns} 步`;
+  return `个人最佳：${title}（${kind}）· ${resources.clue} ${playBest.clue} · ${playBest.turns} 步`;
 }
 
 /**
@@ -1168,9 +1284,10 @@ function bestLineText() {
  */
 function playTargetText() {
   if (!playBest) return "";
+  const resources = playResourceLabels(currentRecord);
   if (playBest.endingKind === "lost") {
-    const title = playBest.endingTitle || "理智归零";
-    return `你上一次只走到「${title}」（线索 ${playBest.clue} · ${playBest.turns} 步），这次试着越过它。`;
+    const title = playBest.endingTitle || `${resources.sanity}耗尽`;
+    return `你上一次只走到「${title}」（${resources.clue} ${playBest.clue} · ${playBest.turns} 步），这次试着越过它。`;
   }
   return bestLineText();
 }
@@ -1208,10 +1325,11 @@ async function loadCaseCollection() {
 }
 
 function playRecordText() {
+  const resources = playResourceLabels(currentRecord);
   if (!playStats || !playStats.total) {
     // 每日副本没有"本副本战绩"，直接给全站口径
     if (challengeDay && dailyStatsCache) {
-      return `今日全站 ${dailyStatsCache.players} 人挑战 · 通关率 ${dailyStatsCache.clearRate}% · 平均线索 ${dailyStatsCache.avgClue}`;
+      return `今日全站 ${dailyStatsCache.players} 人挑战 · 通关率 ${dailyStatsCache.clearRate}% · 平均${resources.clue} ${dailyStatsCache.avgClue}`;
     }
     return "这会是这份副本的第一局记录。";
   }
@@ -1227,16 +1345,17 @@ function playRecordText() {
       ? ` · 全站 ${sharePopularity.plays} 次 / 通关率 ${sharePopularity.clearRate}%`
       : "";
   if (!playStats) return `本副本已记录 ${playHistory.length} 局${hot}`;
-  return `本副本已记录 ${total} 局 · 通关率 ${clearRate}% · 平均线索 ${avgClue}（最好 ${byKind.best} 次 / 失败 ${byKind.lost} 次）${collected}${hot}`;
+  return `本副本已记录 ${total} 局 · 通关率 ${clearRate}% · 平均${resources.clue} ${avgClue}（最好 ${byKind.best} 次 / 失败 ${byKind.lost} 次）${collected}${hot}`;
 }
 
 function playHistoryMarkup() {
   if (!playHistory.length) return "";
+  const resources = playResourceLabels(currentRecord);
   const rows = playHistory.slice(0, 5).map((item) => {
     const when = String(item.createdAt || "").replace("T", " ").slice(5, 16);
     return `<li class="play-history-item">
-      <span class="play-history-kind" data-kind="${esc(item.endingKind)}">${esc(PLAY_KIND_LABEL[item.endingKind] || item.endingKind)}</span>
-      <span class="play-history-meta">${esc(when)} · ${item.turns} 步 · 线索 ${item.clue}</span>
+      <span class="play-history-kind" data-kind="${esc(item.endingKind)}">${esc(playKindLabel(item.endingKind, currentRecord))}</span>
+      <span class="play-history-meta">${esc(when)} · ${item.turns} 步 · ${resources.clue} ${item.clue}</span>
       <button class="small-link" type="button" data-replay-id="${esc(item.id)}">回放</button>
     </li>`;
   });
@@ -1372,7 +1491,7 @@ function replayView() {
   return `<div class="play-shell">
     <header class="play-head">
       <div>
-        <p class="eyebrow"><span class="eyebrow-rule"></span>REPLAY · ${esc(PLAY_KIND_LABEL[item.endingKind] || item.endingKind)}</p>
+        <p class="eyebrow"><span class="eyebrow-rule"></span>REPLAY · ${esc(playKindLabel(item.endingKind, run.record))}</p>
         <h1>${esc(item.title || currentRecord.title || "副本")} · 回放</h1>
         <p class="play-sub">第 ${step} / ${total} 步 · 回放由原选择序列重演，结果与当时一致</p>
       </div>
@@ -1380,9 +1499,9 @@ function replayView() {
     </header>
 
     <section class="play-stats" aria-label="资源">
-      ${playStatMarkup("理智", run.sanity, run.sanityMax, "sanity")}
+      ${playStatMarkup(playResourceLabels(run.record).sanity, run.sanity, run.sanityMax, "sanity")}
       ${playStatMarkup("时间", run.time, 0, "time")}
-      ${playStatMarkup("线索", run.clue, run.clueMax, "clue")}
+      ${playStatMarkup(playResourceLabels(run.record).clue, run.clue, run.clueMax, "clue")}
     </section>
 
     ${
@@ -1399,9 +1518,9 @@ function replayView() {
     ${
       ended
         ? `<section class="play-ending" data-kind="${esc(item.endingKind)}">
-      <p class="play-ending-kind">${esc(PLAY_KIND_LABEL[item.endingKind] || item.endingKind)}</p>
+      <p class="play-ending-kind">${esc(playKindLabel(item.endingKind, run.record))}</p>
       <h2>${esc(item.endingTitle || "副本结束")}</h2>
-      <p class="play-ending-cond">这一局共 ${total} 步 · 线索 ${item.clue} · 剩余时间 ${item.timeLeft}</p>
+      <p class="play-ending-cond">这一局共 ${total} 步 · ${playResourceLabels(run.record).clue} ${item.clue} · 剩余时间 ${item.timeLeft}</p>
     </section>`
         : ""
     }
@@ -1555,11 +1674,12 @@ document.addEventListener("keydown", handlePlayHotkey);
 function playShareText() {
   const run = playRun;
   if (!run) return "";
-  const title = run.record?.title || "恐怖副本";
-  const kind = { best: "最好结局", normal: "勉强离开", bad: "空手而归", lost: "理智归零" }[run.endingKind] || "结算";
+  const resources = playResourceLabels(run.record);
+  const title = run.record?.title || "副本档案";
+  const kind = { best: "最好结局", normal: "勉强离开", bad: "空手而归", lost: `${resources.sanity}耗尽` }[run.endingKind] || "结算";
   const ending = run.ending?.title || kind;
   const link = sharedToken ? `${location.origin}/s/${sharedToken}` : `${location.origin}/`;
-  return `我在《${title}》里拿到了「${ending}」（${kind}）—— ${run.turn} 步、线索 ${run.clue}/${run.clueMax}、理智 ${run.sanity}。\n来试试：${link}`;
+  return `我在《${title}》里拿到了「${ending}」（${kind}）—— ${run.turn} 步、${resources.clue} ${run.clue}/${run.clueMax}、${resources.sanity} ${run.sanity}。\n来试试：${link}`;
 }
 
 async function sharePlayResult() {
@@ -1582,14 +1702,12 @@ function playView() {
   const endingBlock =
     run.status === "ended"
       ? `<section class="play-ending" data-kind="${esc(run.endingKind || "normal")}">
-      <p class="play-ending-kind">${
-        { lost: "失败 · 理智归零", best: "成功 · 带着线索离开", normal: "勉强离开", bad: "空手而归" }[run.endingKind] || "结算"
-      }</p>
+      <p class="play-ending-kind">${run.endingKind === "lost" ? `失败 · ${esc(playKindLabel(run.endingKind, run.record))}` : run.endingKind === "best" ? `成功 · ${esc(playKindLabel(run.endingKind, run.record))}` : esc(playKindLabel(run.endingKind, run.record))}</p>
       <h2>${esc(run.ending?.title || "副本结束")}</h2>
       ${run.ending?.condition ? `<p class="play-ending-cond">达成条件：${esc(run.ending.condition)}</p>` : ""}
       ${run.ending?.text ? `<p class="play-ending-text">${esc(run.ending.text)}</p>` : ""}
       ${run.sideEffect ? `<p class="play-side-effect" data-level="${esc(run.sideEffect.level)}"><span>${icon("seed")}代价</span>${esc(run.sideEffect.text)}</p>` : ""}
-      ${run.record.truth ? `<div class="play-truth"><strong>隐藏真相</strong><p>${esc(run.record.truth)}</p></div>` : ""}
+      ${run.record.truth ? `<div class="play-truth"><strong>${run.record.genre && run.record.genre !== "horror" ? "事件真相" : "隐藏真相"}</strong><p>${esc(run.record.truth)}</p></div>` : ""}
       <p class="play-record" id="play-record">${esc(playRecordText())}</p>
       ${bestLineText() ? `<p class="play-best">${esc(bestLineText())}</p>` : ""}
       <div id="play-collection">${endingCollectionMarkup()}</div>
@@ -1611,7 +1729,7 @@ function playView() {
   return `<div class="play-shell">
     <header class="play-head">
       <div>
-        <p class="eyebrow"><span class="eyebrow-rule"></span>PLAYTEST · ${esc(run.record.difficulty || "微恐")}${challengeDay ? ` · DAILY ${esc(challengeDay)}` : ""}</p>
+        <p class="eyebrow"><span class="eyebrow-rule"></span>PLAYTEST · ${esc(difficultyDisplayLabel(run.record))}${challengeDay ? ` · DAILY ${esc(challengeDay)}` : ""}</p>
         <h1>${esc(run.record.title || "副本")}</h1>
         <p class="play-sub">第 ${run.turn + 1} 回合 · 三条资源互相拉扯，选错真的会输</p>
       </div>
@@ -1619,9 +1737,9 @@ function playView() {
     </header>
 
     <section class="play-stats" aria-label="资源">
-      ${playStatMarkup("理智", run.sanity, run.sanityMax, "sanity")}
+      ${playStatMarkup(playResourceLabels(run.record).sanity, run.sanity, run.sanityMax, "sanity")}
       ${playStatMarkup("时间", run.time, 0, "time")}
-      ${playStatMarkup("线索", run.clue, run.clueMax, "clue")}
+      ${playStatMarkup(playResourceLabels(run.record).clue, run.clue, run.clueMax, "clue")}
     </section>
 
     ${
@@ -1647,10 +1765,10 @@ function playView() {
 
     ${
       (run.record?.rules || []).length
-        ? `<p class="play-rule-line">下一条规矩${
+        ? `<p class="play-rule-line">下一条${playResourceLabels(run.record).rule}${
             playEngine.nextRuleFor(run).knowable
               ? ""
-              : "（线索还不够，照做会被反噬）"
+              : `（${playResourceLabels(run.record).clue}还不够，照做会被反噬）`
           }：<strong>${esc(playEngine.nextRuleFor(run).rule || "")}</strong>
             <span class="play-rule-count">${playEngine.nextRuleFor(run).done}/${playEngine.nextRuleFor(run).total}</span>
           </p>`
@@ -2076,7 +2194,7 @@ function resetCover(record) {
   const cover = document.querySelector("#case-image");
   if (!cover) return;
   cover.src = coverImageOf(record);
-  cover.alt = `${record.place}的异常场景`;
+  cover.alt = `${record.place}场景`;
   delete cover.dataset.generated;
   const box = document.querySelector("#case-cover");
   if (box) {
@@ -2331,8 +2449,10 @@ function reflectServiceState() {
 function collectGenerationInput() {
   const value = (selector) => document.querySelector(selector)?.value?.trim() || "";
   return {
+    genre: currentSettings.genre,
     dimension: value("#dimension-select"),
     difficulty: currentSettings.level,
+    difficultyLabel: difficultyNameFor(currentSettings.genre, currentSettings.level),
     place: value("#place-select"),
     fear: value("#source-select"),
     task: value("#goal-select"),
@@ -2905,7 +3025,10 @@ function revealPreview() {
 /* ── 演示模式：没有服务时用预设样例拼一份，并明确标注未调用模型 ── */
 
 function runDemoGeneration(input, note) {
-  const base = records.find((record) => record.place === input.place) || records[0];
+  const profile = genreProfiles[input.genre] || genreProfiles.horror;
+  const base = profile.id === "horror"
+    ? (records.find((record) => record.place === input.place) || records[0])
+    : genrePreviewRecord(profile);
   const selectedRule =
     {
       记忆与身份: "登记册上的姓名不能替别人填写；看到陌生的旧称呼，先核对同行者的记录。",
@@ -2916,23 +3039,38 @@ function runDemoGeneration(input, note) {
       社会与制度: "所有集体决定必须留存原始名单，复写本会少掉一个人。",
       信仰与仪式: "仪式开始后不可补位，离席者的座位也不能由旁人代替。",
       认知与现实: "若两份现场记录互相矛盾，先都留着，不要急着合并。",
-    }[input.fear] || records[0].rules[0];
+      武道等级差: "每次出招前先看对手肩部的蓄力变化，招式收势时再进入攻击范围。",
+      异兽灾害: "警戒灯转为蓝色时沿高架通道撤离，不要穿过正在封闭的隔离门。",
+      势力争夺: "交接行动记录前核对两份编号，缺号时暂缓签字。",
+      资源配给: "领取药剂后先核对封签和批次，口头承诺不计入配给记录。",
+      执法边界: "启用武力前先开启执法记录仪，画面会标出禁用区域。",
+      秘境失控: "能量潮汐转弱时沿黄色标线返回入口，不要追逐浮空的碎片。",
+      功法反噬: "每运转一周功法先核对石灯火色，火色未定不可接续下一周天。",
+      宗门因果: "领取师门信物时核对旧印，未登记的信物不能带入内门。",
+      灵脉枯竭: "灵泉停止涌水时离开阵眼，不要在枯竭期继续抽取灵气。",
+      法器认主: "法器鸣响后先看护手上的旧刻痕，不要立刻滴血认主。",
+      境界瓶颈: "突破时若三枚定息石不同步发亮，立即收功并记录先后顺序。",
+      上古禁制: "阵眼每次转暗时先退到石兽影子之外，再移动玉简。",
+    }[input.fear] || base.rules[0];
 
   const dimensionText = dimensionDescriptions[input.dimension] || dimensionDescriptions["现实层"];
   currentRecord = {
     ...base,
+    genre: profile.id,
     id: `CASE-${String(100 + Math.floor(Math.random() * 800)).padStart(3, "0")}`,
     title: input.title || base.title,
     type: input.type,
     size: input.size,
-    difficulty: input.difficulty,
+    difficultyId: input.difficulty,
+    difficulty: difficultyNameFor(profile.id, input.difficulty),
     style: input.style,
+    image: profile.id === "horror" ? base.image : profile.image,
     dimension: input.dimension,
     fear: input.fear,
     task: input.task,
-    label: `${input.size} · ${input.difficulty} · ${input.style}`,
+    label: `${input.size} · ${difficultyLabelsByGenre[profile.id]?.[input.difficulty] || input.difficulty} · ${input.style}`,
     intro: `${input.prompt ? `创作线索：${input.prompt}。` : ""}为${input.task}，主角进入${input.place}的${input.dimension}。${dimensionText} ${base.intro}`,
-    mechanism: input.mechanism || `副本以“${input.fear}”为核心异常；${dimensionMechanisms[input.dimension] || ""} ${base.mechanism}`,
+    mechanism: input.mechanism || `副本以“${input.fear}”为${profile.sourceLabel}；${dimensionMechanisms[input.dimension] || ""} ${base.mechanism}`,
     cost: input.cost || base.cost,
     rules: [selectedRule, ...base.rules.slice(1)],
     keyChoices: base.keyChoices || [],
@@ -3175,15 +3313,15 @@ function previewMarkup(record = currentRecord, options = {}) {
     </div>`
     }
     <p class="demo-banner" id="demo-banner" ${share ? "hidden" : serviceState.ready ? "hidden" : ""}>${icon("lock")}演示模式：服务端未接入模型，生成会回退到预设样例，不会调用任何模型。</p>
-    <div class="case-cover" id="case-cover"><img id="case-image" src="${esc(coverImageOf(record, options.art || [], share))}" alt="${esc(record.place)}的异常场景" /><div class="cover-vignette"></div><div class="cover-caption"><div><p id="case-place">${esc(record.place)} / ${esc(record.label)}</p><h2 id="case-title">${esc(record.title)}</h2></div><span class="archive-stamp">异闻<br />存档</span></div></div>
+    <div class="case-cover" id="case-cover"><img id="case-image" src="${esc(coverImageOf(record, options.art || [], share))}" alt="${esc(record.place)}场景" /><div class="cover-vignette"></div><div class="cover-caption"><div><p id="case-place">${esc(record.place)} / ${esc(record.label)}</p><h2 id="case-title">${esc(record.title)}</h2></div><span class="archive-stamp" id="case-stamp">${genreProfiles[record.genre]?.name === "都市高武" ? "武道" : genreProfiles[record.genre]?.name === "修仙玄幻" ? "修行" : "异闻"}<br />存档</span></div></div>
     <div class="preview-body">
-      <div class="case-meta-row"><div class="case-tags"><span class="tag wine" id="case-type">${esc(record.type)}</span><span class="tag" id="case-size">${esc(record.size)}</span><span class="tag" id="case-level">${esc(record.difficulty)}</span><span class="tag" id="case-style">${esc(record.style)}</span><span class="tag dimension" id="case-dimension">${esc(record.dimension || "现实层")}</span></div><span class="case-id" id="case-id">${esc(record.id)} / REV.01</span></div>
+      <div class="case-meta-row"><div class="case-tags"><span class="tag wine" id="case-genre">${esc(genreProfiles[record.genre]?.name || "恐怖怪谈")}</span><span class="tag wine" id="case-type">${esc(record.type)}</span><span class="tag" id="case-size">${esc(record.size)}</span><span class="tag" id="case-level">${esc(difficultyDisplayLabel(record))}</span><span class="tag" id="case-style">${esc(record.style)}</span><span class="tag dimension" id="case-dimension">${esc(record.dimension || "现实层")}</span></div><span class="case-id" id="case-id">${esc(record.id)} / REV.01</span></div>
       <p class="preview-task"><span>进入目标</span><strong id="case-task">${esc(record.task)}</strong></p>
       <p class="preview-story" id="case-intro">${esc(record.intro)}</p>
       <div id="case-art">${art}</div>
       ${share ? "" : `<div class="preview-collection" id="case-collection" hidden></div>
       <div class="series-chain" id="series-chain" hidden></div>`}
-      <section class="preview-features"><div class="features-heading"><h3>副本特色</h3><small>CASE SIGNALS</small></div><div class="feature-row"><span class="feature-mark">01</span><div><strong id="case-source">异常机制 · ${esc(record.fear)}</strong><p id="case-mechanism">${esc(record.mechanism)}</p></div></div><div class="feature-row"><span class="feature-mark">02</span><div><strong>隐藏真相</strong><p id="case-truth">${esc(record.truth)}</p></div></div></section>
+      <section class="preview-features"><div class="features-heading"><h3>副本特色</h3><small>CASE SIGNALS</small></div><div class="feature-row"><span class="feature-mark">01</span><div><strong id="case-source">${record.genre && record.genre !== "horror" ? "题材核心" : "异常机制"} · ${esc(record.fear)}</strong><p id="case-mechanism">${esc(record.mechanism)}</p></div></div><div class="feature-row"><span class="feature-mark">02</span><div><strong id="case-truth-label">${record.genre && record.genre !== "horror" ? "事件真相" : "隐藏真相"}</strong><p id="case-truth">${esc(record.truth)}</p></div></div></section>
       <div id="case-entities">${entitiesMarkup(record.entities)}</div>
       <div id="case-choices">${choicesMarkup(record.keyChoices)}</div>
       <div class="share-bar" id="share-bar" hidden>
@@ -3222,28 +3360,31 @@ function buildConsoleMarkup() {
 }
 
 function workbenchView() {
+  const genre = genreProfiles[currentSettings.genre] || genreProfiles.horror;
+  const dimensions = genre.dimensions;
   return `<div class="workspace-grid">
     <div class="builder-column">
       <form class="builder-panel" id="generator-form">
       <div class="series-banner" id="series-banner" hidden></div>
-      <div class="panel-heading"><div><h2>生成新副本</h2><p>默认从新手·微恐开始，想更刺激时再调整。</p></div><span class="step-number">CREATE / 01</span></div>
-      <div class="prompt-row"><input class="control" id="description-input" maxlength="220" placeholder="请输入关键词（如：废弃医院、无尽列车、献祭仪式）" /><button class="random-button" type="button" data-action="random">${icon("dice")}随机</button></div>
-      <div class="dimension-setting"><div class="dimension-setting-copy"><label class="field-label" for="dimension-select">副本维度</label><small class="dimension-note" id="dimension-description">${esc(dimensionDescriptions[currentRecord.dimension || currentSettings.dimension || "现实层"])}</small></div><div class="select-wrap"><select class="select-control" id="dimension-select" data-group="dimension">${dimensionOptions.map((dimension) => `<option ${dimension === (currentRecord.dimension || currentSettings.dimension || "现实层") ? "selected" : ""}>${esc(dimension)}</option>`).join("")}</select></div></div>
+      <div class="panel-heading"><div><h2>生成新副本</h2><p>先选题材，再设定世界维度、挑战强度与行动目标。</p></div><span class="step-number">CREATE / 01</span></div>
+      <div class="prompt-row"><input class="control" id="description-input" maxlength="220" placeholder="补充设定灵感（如：废弃医院、武道学院、上古洞府）" /><button class="random-button" type="button" data-action="random">${icon("dice")}随机</button></div>
+      ${genreCardMarkup(currentSettings.genre)}
+      <div class="dimension-setting"><div class="dimension-setting-copy"><label class="field-label" for="dimension-select">世界维度</label><small class="dimension-note" id="dimension-description">${esc(dimensionDescriptions[currentSettings.dimension] || "这处世界层级会改变空间规律、线索形式与离开方式。")}</small></div><div class="select-wrap"><select class="select-control" id="dimension-select" data-group="dimension">${dimensions.map((dimension) => `<option ${dimension === currentSettings.dimension ? "selected" : ""}>${esc(dimension)}</option>`).join("")}</select></div></div>
       <details class="advanced-options"><summary>${icon("pulse")}高级选项（可选）</summary>
         <div class="advanced-grid">
-          <div class="field-block"><label class="field-label" for="place-select">副本地点</label><div class="select-wrap"><select class="select-control" id="place-select">${locationOptions.map((place) => `<option ${place === currentRecord.place ? "selected" : ""}>${esc(place)}</option>`).join("")}</select></div></div>
-          <div class="field-block"><label class="field-label" for="source-select">核心异常来源</label><div class="select-wrap"><select class="select-control" id="source-select">${fearSources.map((fear) => `<option ${fear === currentRecord.fear ? "selected" : ""}>${esc(fear)}</option>`).join("")}</select></div></div>
-          <div class="field-block"><label class="field-label" for="goal-select">进入目标</label><div class="select-wrap"><select class="select-control" id="goal-select">${taskOptions.map((task) => `<option ${task === currentRecord.task ? "selected" : ""}>${esc(task)}</option>`).join("")}</select></div></div>
+          <div class="field-block"><label class="field-label" for="place-select">副本地点</label><div class="select-wrap"><select class="select-control" id="place-select">${genre.places.map((place) => `<option ${place === currentSettings.place ? "selected" : ""}>${esc(place)}</option>`).join("")}</select></div></div>
+          <div class="field-block"><label class="field-label" for="source-select">${esc(genre.sourceLabel)}</label><div class="select-wrap"><select class="select-control" id="source-select">${genre.sources.map((fear) => `<option ${fear === currentSettings.fear ? "selected" : ""}>${esc(fear)}</option>`).join("")}</select></div></div>
+          <div class="field-block"><label class="field-label" for="goal-select">进入目标</label><div class="select-wrap"><select class="select-control" id="goal-select">${genre.tasks.map((task) => `<option ${task === currentSettings.task ? "selected" : ""}>${esc(task)}</option>`).join("")}</select></div></div>
           <div class="field-block"><label class="field-label" for="title-input">自定义标题</label><input class="control" id="title-input" maxlength="40" placeholder="留空则自动生成" /></div>
-          <div class="field-block"><label class="field-label" for="mechanism-input">异常运行机制</label><textarea class="textarea-control" id="mechanism-input" maxlength="180" placeholder="描述地点如何发生异变"></textarea></div>
+          <div class="field-block"><label class="field-label" for="mechanism-input">核心运行机制</label><textarea class="textarea-control" id="mechanism-input" maxlength="180" placeholder="描述世界规律、力量机制或异常如何运转"></textarea></div>
           <div class="field-block"><label class="field-label" for="cost-input">副本代价</label><input class="control" id="cost-input" maxlength="80" placeholder="离开时要付出什么" /></div>
         </div>
       </details>
       <div class="quick-settings">
-        ${quickChoiceCard("副本类型", "quick-type", "type", "eye", scenarioTypes.map((option) => option.name), currentSettings.type)}
+        ${quickChoiceCard("副本类型", "quick-type", "type", "eye", genre.types, currentSettings.type)}
         ${quickChoiceCard("副本规模", "quick-size", "size", "layers", caseSizes, currentSettings.size)}
-        ${quickChoiceCard("难度等级", "quick-level", "level", "pulse", fearLevels, currentSettings.level, fearLevelLabels)}
-        ${quickChoiceCard("主题风格", "quick-style", "style", "moon", styleOptions, currentSettings.style)}
+        ${quickChoiceCard("挑战强度", "quick-level", "level", "pulse", difficultyKeys, currentSettings.level, difficultyLabelsByGenre[genre.id])}
+        ${quickChoiceCard("表现风格", "quick-style", "style", genre.icon, genre.styles, currentSettings.style)}
       </div>
       <p class="difficulty-shape" id="difficulty-shape">${esc(difficultyShapeText(currentSettings.level))}</p>
       <div class="form-actions"><button class="button-primary" id="generate-button" type="submit">${icon("seed")}开始生成</button><p class="form-footnote">${icon("lock")}静态演示 · 使用预设样例</p></div>
@@ -3308,9 +3449,9 @@ function casebookView() {
     <div class="case-grid" id="case-grid">${rows
       .map(
         ({ record, kind, caseKey }) =>
-          `<article class="library-card" data-kind="${kind}" data-case-key="${esc(caseKey || "")}" data-search="${esc([record.title, record.place, record.dimension, record.fear, record.mechanism, record.task].join(" ").toLowerCase())}"><div class="library-image"><img src="${esc(record.sceneUrl || record.image)}" alt="${esc(record.place)}场景" loading="lazy" /><span class="tag ${kind === "preset" ? "" : "wine"}">${esc(record.place)} · ${esc(record.dimension || "现实层")} · ${kindLabel[kind]}</span></div><div class="library-content"><small class="case-id">${esc(record.id)} / RECORD</small><h2>${esc(record.title)}</h2><p>${esc(record.intro)}</p><div class="library-card-foot"><small>${kindNote[kind]} · ${esc(fearLevelLabels[record.difficulty] || record.difficulty || "微恐")}</small><span class="library-actions"><button class="small-link" type="button" data-open="${esc(record.id)}">打开档案</button>${kind === "cloud" ? `<button class="small-link danger" type="button" data-delete-case="${esc(caseKey)}">删除</button>` : ""}</span></div></div></article>`
+          `<article class="library-card" data-kind="${kind}" data-case-key="${esc(caseKey || "")}" data-search="${esc([record.title, record.place, record.dimension, record.fear, record.mechanism, record.task].join(" ").toLowerCase())}"><div class="library-image"><img src="${esc(record.sceneUrl || record.image)}" alt="${esc(record.place)}场景" loading="lazy" /><span class="tag ${kind === "preset" ? "" : "wine"}">${esc(record.place)} · ${esc(record.dimension || "现实层")} · ${kindLabel[kind]}</span></div><div class="library-content"><small class="case-id">${esc(record.id)} / RECORD</small><h2>${esc(record.title)}</h2><p>${esc(record.intro)}</p><div class="library-card-foot"><small>${kindNote[kind]} · ${esc(difficultyDisplayLabel(record))}</small><span class="library-actions"><button class="small-link" type="button" data-open="${esc(record.id)}">打开档案</button>${kind === "cloud" ? `<button class="small-link danger" type="button" data-delete-case="${esc(caseKey)}">删除</button>` : ""}</span></div></div></article>`
       )
-      .join("")}</div><div class="empty-search" id="empty-search">没有找到匹配的档案。试试其他标题或异常来源。</div>`;
+      .join("")}</div><div class="empty-search" id="empty-search">没有找到匹配的档案。试试其他标题或题材核心。</div>`;
 }
 
 const indexEntries = [
@@ -3325,7 +3466,7 @@ const indexEntries = [
 ];
 
 function rulesView() {
-  return `${heading("INDEX · 03", "规则索引", "副本之间至少改变两个核心维度。更重要的是，让恐怖来源参与世界运转，而不只是写在一张告示牌上。", `<div class="record-count"><small>机制分类</small><strong>08 / INDEX</strong></div>`)}
+  return `${heading("INDEX · 03", "规则索引", "副本之间至少改变两个核心维度。让题材核心参与世界运转，并真实影响行动、代价与结局。", `<div class="record-count"><small>机制分类</small><strong>08 / INDEX</strong></div>`)}
     <div class="index-grid">${indexEntries.map(([name, glyph, desc, example], index) => `<article class="index-card"><div class="index-card-top"><span class="index-glyph">${icon(glyph)}</span><code>0${index + 1} / MECHANISM</code></div><h2>${name}</h2><p>${desc}</p><span class="index-example">${example}</span></article>`).join("")}</div>
     <section class="matrix-band"><div><h2>差异化检索</h2><p>搭配场景、任务与叙事方式，避开重复的解谜路径。</p></div><div class="matrix-chips"><span>场景：村庄 / 城市 / 农场 / 医院</span><span>任务：调查 / 交易 / 救援 / 建设</span><span>叙事：账本 / 环境 / 口述 / 日记</span><span>选择：维持 / 揭露 / 交换 / 离开</span></div></section>`;
 }
@@ -3335,11 +3476,11 @@ function guideView() {
     ["01", "异常世界观", "这个地方发生了什么不符合常理的现象？让异常有范围、规律和可观察的迹象。"],
     ["02", "普通生活目标", "主角为什么来到这里？找种子、修设施、雇工匠，都能让人自然进入异常。"],
     ["03", "地方运行规则", "居民如何生活，资源如何流通，他们相信什么？当地人的日常越可信，异样越清晰。"],
-    ["04", "禁忌与异常机制", "什么能做，什么不能做？违反规则后发生什么？线索应允许推理，而非只靠猜测。"],
+    ["04", "规则与运行机制", "什么能做，什么不能做？行动会造成什么变化？线索应允许推理，而非只靠猜测。"],
     ["05", "隐藏真相与选择", "真相解释现象，也留下新的疑问。让完成目标需要付出某种可感知的代价。"],
     ["06", "副本遗产", "资源、技术、人物、知识或异常都可能被带回基地，并持续影响之后的故事。"],
   ];
-  return `${heading("FIELD GUIDE · 04", "副本设计手册", "好副本不是怪物、地点和规则的拼盘，而是一套能运行的异常生态。让日常目标牵出危险，再让每次收获留下余波。", `<div class="record-count"><small>设计框架</small><strong>06 / PARTS</strong></div>`)}
+  return `${heading("FIELD GUIDE · 04", "副本设计手册", "好副本不是角色、地点和规则的拼盘，而是一套能运行的世界机制。让行动目标牵出冲突，再让每次收获留下余波。", `<div class="record-count"><small>设计框架</small><strong>06 / PARTS</strong></div>`)}
     <div class="guide-layout"><section class="guide-main"><p class="eyebrow"><span class="eyebrow-rule"></span>THE CASE STRUCTURE</p><h2>一份副本，六个相互咬合的部分</h2><p class="guide-intro">副本生成前先核对每一项：异常如何发生、人物如何生活、主角如何行动，以及代价将怎样回到主世界。</p><div class="design-steps">${steps.map(([number, title, text]) => `<article class="design-step"><span class="design-step-num">${number}</span><div><h3>${title}</h3><p>${text}</p></div></article>`).join("")}</div></section>
     <aside class="guide-aside"><p class="guide-aside-label">DESIGN PRINCIPLES</p><div class="principle"><strong>恐怖要有运行逻辑</strong><p>异常的行为规律、影响范围与后果应彼此一致。不要为了吓人随意改写规则。</p></div><div class="principle"><strong>发展必须带来代价</strong><p>基地得到资源、技术和人口的同时，也可能接纳污染、契约或未完成的因果。</p></div><div class="principle"><strong>留下一部分未知</strong><p>解释现象不等于解释世界。让线索闭合，让源头仍有可以追问的地方。</p></div><blockquote class="guide-quote">在连土地、粮食、时间和记忆都不可信的世界里，人能不能重新建立家园？</blockquote></aside></div>`;
 }
@@ -3523,7 +3664,7 @@ function accountView() {
         <div class="settings-card-body">
           <ul class="check-list">
             <li><span class="check-mark">01</span><span>生成的副本存到服务端，按账号隔离</span><span class="setting-value">CLOUD</span></li>
-            <li><span class="check-mark">02</span><span>可以为副本生成场景图与怪物图</span><span class="setting-value">ART</span></li>
+            <li><span class="check-mark">02</span><span>可以为副本生成场景图与角色图</span><span class="setting-value">ART</span></li>
             <li><span class="check-mark">03</span><span>换设备登录仍能看到自己的档案</span><span class="setting-value">SYNC</span></li>
           </ul>
           <div class="notice-box">密码用 scrypt 加盐哈希后存库，会话是 HttpOnly cookie。浏览器里不保存任何明文凭据。</div>
@@ -3728,6 +3869,26 @@ function bindWorkbench() {
     button.addEventListener("click", () => {
       const group = button.dataset.group;
       const value = button.dataset.value;
+      if (group === "genre") {
+        const profile = genreProfiles[value] || genreProfiles.horror;
+        currentCaseKey = null;
+        pendingSeries = null;
+        currentSettings = {
+          ...currentSettings,
+          genre: profile.id,
+          dimension: profile.defaults.dimension,
+          place: profile.defaults.place,
+          fear: profile.defaults.fear,
+          task: profile.defaults.task,
+          type: [profile.defaults.type],
+          style: profile.defaults.style,
+        };
+        // 保留玩家选定的强度 ID；不同题材只切换其显示名与世界内容。
+        currentRecord = genrePreviewRecord(profile);
+        // 切换题材后整块重建，确保维度、来源、地点和任务选项同步切换。
+        renderView("workbench");
+        return;
+      }
       if (group === "type") {
         const selected = new Set(currentSettings.type);
         if (selected.has(value)) selected.delete(value);
@@ -3744,6 +3905,7 @@ function bindWorkbench() {
     select.addEventListener("change", () => {
       const { group } = select.dataset;
       currentSettings[group] = group === "type" ? [select.value] : select.value;
+      if (group === "dimension") currentSettings.dimension = select.value;
       if (group === "dimension") document.querySelector("#dimension-description").textContent = dimensionDescriptions[select.value];
       // 换难度时把"这份档案会多大"同步告诉用户
       if (group === "level") {
@@ -3753,7 +3915,11 @@ function bindWorkbench() {
     });
   });
   form.querySelectorAll('[data-action="random"]').forEach((button) => button.addEventListener("click", () => {
-    const prompts = ["废弃医院", "无尽列车", "献祭仪式", "无人值守的校园", "月圆之夜的旧村"];
+    const prompts = currentSettings.genre === "urban_martial"
+      ? ["雨夜武馆", "异兽封锁区", "城市武道联赛", "失控训练阵列", "地下灵能交易"]
+      : currentSettings.genre === "cultivation"
+        ? ["灵脉枯竭的宗门", "无人认领的本命法器", "上古洞府阵眼", "师门因果委托", "云海试剑台"]
+        : ["废弃医院", "无尽列车", "献祭仪式", "无人值守的校园", "月圆之夜的旧村"];
     document.querySelector("#description-input").value = prompts[Math.floor(Math.random() * prompts.length)];
   }));
   form.addEventListener("submit", (event) => {
@@ -3828,22 +3994,26 @@ function bindWorkbench() {
     details.open = !details.open;
   }));
   root.querySelectorAll('[data-action="new"]').forEach((button) => button.addEventListener("click", () => {
+    currentCaseKey = null;
+    pendingSeries = null;
     currentRecord = structuredClone(records[0]);
-    currentSettings = { type: ["恐怖探索"], level: "微恐", size: "中型副本", style: "中式恐怖", dimension: currentRecord.dimension || "现实层" };
+    currentSettings = { genre: "horror", type: ["恐怖探索"], level: "mild", size: "中型副本", style: "中式恐怖", dimension: "现实层", place: "钟楼废墟", fear: "记忆与身份", task: "寻找遗失的钥匙" };
     renderView("workbench");
     showToast("已开启新的副本设定。");
   }));
   root.querySelectorAll('[data-action="next-case"]').forEach((button) => button.addEventListener("click", () => {
+    currentCaseKey = null;
     const currentIndex = records.findIndex((record) => record.id === currentRecord.id);
     currentRecord = structuredClone(records[(currentIndex + 1) % records.length]);
-    currentSettings = { type: currentRecord.type.split(" · "), level: currentRecord.difficulty, size: currentRecord.size, style: currentRecord.style, dimension: currentRecord.dimension || "现实层" };
+    currentSettings = settingsFromRecord(currentRecord);
     renderView("workbench");
   }));
   root.querySelectorAll("[data-select-record]").forEach((button) => button.addEventListener("click", () => {
     const record = records.find((item) => item.id === button.dataset.selectRecord);
     if (record) {
+      currentCaseKey = null;
       currentRecord = structuredClone(record);
-      currentSettings = { type: record.type.split(" · "), level: record.difficulty, size: record.size, style: record.style, dimension: record.dimension || "现实层" };
+      currentSettings = settingsFromRecord(record);
       renderView("workbench");
       document.querySelector("#case-preview").scrollIntoView({ behavior: "smooth", block: "start" });
     }
@@ -3867,11 +4037,14 @@ function updatePreview(record) {
   document.querySelector("#case-place").textContent = `${record.place} / ${record.label}`;
   document.querySelector("#case-title").textContent = record.title;
   document.querySelector("#case-type").textContent = record.type || "恐怖探索";
+  document.querySelector("#case-genre").textContent = genreProfiles[record.genre]?.name || "恐怖怪谈";
+  document.querySelector("#case-stamp").innerHTML = `${genreProfiles[record.genre]?.name === "都市高武" ? "武道" : genreProfiles[record.genre]?.name === "修仙玄幻" ? "修行" : "异闻"}<br />存档`;
   document.querySelector("#case-size").textContent = record.size || "中型副本";
-  document.querySelector("#case-level").textContent = record.difficulty || "惊悚";
+  document.querySelector("#case-level").textContent = difficultyDisplayLabel(record);
   document.querySelector("#case-style").textContent = record.style || "中式恐怖";
   document.querySelector("#case-dimension").textContent = record.dimension || "现实层";
-  document.querySelector("#case-source").textContent = `异常机制 · ${record.fear}`;
+  document.querySelector("#case-source").textContent = `${record.genre && record.genre !== "horror" ? "题材核心" : "异常机制"} · ${record.fear}`;
+  document.querySelector("#case-truth-label").textContent = record.genre && record.genre !== "horror" ? "事件真相" : "隐藏真相";
   document.querySelector("#case-task").textContent = record.task;
   document.querySelector("#case-id").textContent = `${record.id} / REV.01`;
   document.querySelector("#case-intro").textContent = record.intro;
@@ -3924,8 +4097,8 @@ function recordToText(record) {
   const lines = [
     `# ${record.title}`,
     `档案编号：${record.id}`,
-    `地点：${record.place} · 恐怖来源：${record.fear}`,
-    `副本维度：${record.dimension || "现实层"} · 难度：${fearLevelLabels[record.difficulty] || record.difficulty}`,
+    `题材核心：${genreProfiles[record.genre]?.name || "恐怖怪谈"} · ${record.fear} · 地点：${record.place}`,
+    `副本题材：${genreProfiles[record.genre]?.name || "恐怖怪谈"} · 维度：${record.dimension || "现实层"} · 难度：${difficultyDisplayLabel(record)}`,
     `副本规模：${record.size} · 风格：${record.style}`,
     `行动目标：${record.task}`,
     "",
@@ -3951,7 +4124,7 @@ function recordToText(record) {
   lines.push(`副本遗产：${record.reward}`);
   lines.push(`副本代价：${record.cost}`);
 
-  // 实体（怪物）以前漏在复制内容外：开团的人拿不到怪物描述，等于少半份档案
+  // 实体以前漏在复制内容外：主持人拿不到角色描述，等于少半份档案
   if (Array.isArray(record.entities) && record.entities.length) {
     lines.push("", "异常实体：");
     record.entities.forEach((item, index) => {
@@ -4260,13 +4433,7 @@ function bindCasebook() {
       currentRecord = structuredClone(record);
       // 云端副本带 caseKey：记下来，打开时把已经画好的图挂回去
       currentCaseKey = target.caseKey || null;
-      currentSettings = {
-        type: String(record.type || "恐怖探索").split(" · "),
-        level: record.difficulty || "微恐",
-        size: record.size || "中型副本",
-        style: record.style || "中式恐怖",
-        dimension: record.dimension || "现实层",
-      };
+      currentSettings = settingsFromRecord(record);
       renderView("workbench");
       const labels = { preset: "已打开预设档案。", cloud: "已打开云端档案。", saved: "已打开收藏档案。", history: "已打开历史档案。" };
       showToast(labels[target.kind] || "已打开档案。");

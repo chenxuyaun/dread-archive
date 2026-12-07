@@ -25,7 +25,6 @@ import { dirname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  DIMENSIONS,
   findDimension,
   findDifficulty,
   difficultyBrief,
@@ -37,8 +36,11 @@ import {
   TYPES,
   TASKS,
   PLACES,
+  findGenre,
+  genreBrief,
+  difficultyForGenre,
 } from './catalog.mjs';
-import { SYSTEM_PROMPT, buildUserPrompt } from './prompt.mjs';
+import { systemPromptFor, buildUserPrompt } from './prompt.mjs';
 import { beijingDayKey, beijingMinuteOfDay } from './daykey.mjs';
 import { extractJson, validateRecord, describeFailure, salvageRecord, contentWarnings } from './validate.mjs';
 import { openDb, uuid, listCases, insertCase, findCaseForUser, updateCaseForUser, deleteCaseForUser, upsertImage, listImages, findImage, findUserById, findUserByUsername, findUserByLinuxdoSub, createUser, touchLogin, bindLinuxdo, saveOauthState, takeOauthState, purgeGuestAccounts, takeDailyUsage, readDailyUsage, purgeUsageBefore, insertPlay, listPlays, playStats, casePopularity, unlockedEndings, listPlaysByDay, dailyStats, bestPlayForCase, bestPlayForDay, playSummary, dailySummary, findActiveShare, createShare, revokeShares, findSharePayload, incrementShareViews, seriesOf, seriesOverview, renameSeries, accountOverview, exportUserData, deleteUserAccount, importUserData } from './db.mjs';
@@ -353,27 +355,35 @@ const clip = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 function pickInput(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
 
-  const dimension = findDimension(body.dimension) || findDimension('reality');
-  const difficulty = findDifficulty(body.difficulty) || findDifficulty(DEFAULT_DIFFICULTY);
+  const genre = findGenre(body.genre);
+  const requestedDimension = findDimension(body.dimension);
+  const dimension = requestedDimension && genre.dimensionIds.includes(requestedDimension.id)
+    ? requestedDimension
+    : findDimension(genre.defaults.dimension);
+  const difficulty = difficultyForGenre(
+    findDifficulty(body.difficulty) || findDifficulty(DEFAULT_DIFFICULTY),
+    genre
+  );
 
   const placeName = clip(body.place, 24);
-  const preset = PLACES.find((p) => p.name === placeName);
+  const preset = genre.places.find((p) => p.name === placeName);
 
-  const fear = FEAR_SOURCES.includes(body.fear) ? body.fear : FEAR_SOURCES[0];
+  const fear = genre.sources.includes(body.fear) ? body.fear : genre.defaults.source;
   const task =
-    TASKS.includes(body.task) || (typeof body.task === 'string' && clip(body.task, 30))
+    genre.tasks.includes(body.task) || (typeof body.task === 'string' && clip(body.task, 30))
       ? clip(body.task, 30) || TASKS[0]
-      : TASKS[0];
+      : genre.defaults.task;
 
   return {
+    genre,
     dimension,
     difficulty,
-    place: { name: placeName || PLACES[0].name, custom: !preset, image: preset?.image },
+    place: { name: placeName || genre.defaults.place, custom: !preset, image: preset?.image },
     fear,
     task,
-    type: TYPES.includes(body.type) ? body.type : TYPES[0],
+    type: genre.types.includes(body.type) ? body.type : genre.defaults.type,
     size: SIZES.includes(body.size) ? body.size : SIZES[1],
-    style: STYLES.includes(body.style) ? body.style : STYLES[0],
+    style: genre.styles.includes(body.style) ? body.style : genre.defaults.style,
     prompt: clip(body.prompt, 220),
     /**
      * 续作上下文：只带上一份副本的少量特征。
@@ -642,7 +652,8 @@ async function handleGenerate(req, res) {
   const attempts = 1 + CFG.retries;
 
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    const up = await callUpstream(SYSTEM_PROMPT, user);
+    const system = systemPromptFor(input.genre);
+    const up = await callUpstream(system, user);
 
     if (!up.ok) {
       console.error(
@@ -772,12 +783,13 @@ async function handleGenerateStream(req, res) {
   const log = (text, level = 'info') => send('log', { level, text, t: Date.now() - started });
 
   try {
-    log(`收到请求 · 维度 ${input.dimension.name} · 难度 ${input.difficulty.label}`);
-    log(`地点 ${input.place.name} · 恐怖来源 ${input.fear} · 目标 ${input.task}`);
+    log(`收到请求 · ${input.genre.name} · 维度 ${input.dimension.name} · 难度 ${input.difficulty.label}`);
+    log(`地点 ${input.place.name} · ${input.genre.sourceLabel} ${input.fear} · 目标 ${input.task}`);
 
     const user = buildUserPrompt(input);
+    const system = systemPromptFor(input.genre);
     send('stage', { name: 'prompt', label: '组装提示词', detail: `${user.length} 字` });
-    log(`系统提示词 ${SYSTEM_PROMPT.length} 字 / 用户提示词 ${user.length} 字`);
+    log(`系统提示词 ${system.length} 字 / 用户提示词 ${user.length} 字`);
     log(`上游 ${CFG.model} · 温度 ${CFG.temperature} · ${CFG.maxTokens > 0 ? `max_tokens ${CFG.maxTokens}` : '不限制输出长度'}`);
     log('开始调用模型，思考过程会实时滚在这里…');
 
@@ -800,7 +812,7 @@ async function handleGenerateStream(req, res) {
       try {
         send('stage', { name: 'model', label: '调用模型', detail: CFG.model });
         up = await streamUpstream({
-          system: SYSTEM_PROMPT,
+          system,
           user,
           onDelta: (kind, delta) => {
             if (kind === 'reasoning') {
@@ -911,6 +923,7 @@ function handleMeta(req, res) {
     ok: true,
     schemaVersion: 1,
     dimensions: dimensionBrief(),
+    genres: genreBrief(),
     difficulties: difficultyBrief(),
     defaultDimension: 'reality',
     defaultDifficulty: DEFAULT_DIFFICULTY,
@@ -931,7 +944,7 @@ function handleHealth(req, res) {
     maxTokens: CFG.maxTokens > 0 ? CFG.maxTokens : 'upstream-default',
     dailyUsed: dailyUsed(),
     dailyCap: CFG.dailyCap,
-    dimensions: DIMENSIONS.length,
+    dimensions: dimensionBrief().length,
   });
 }
 
@@ -1586,8 +1599,9 @@ async function handleCaseUpdate(req, res, user, caseKey) {
 
   const merged = { ...existing, ...patch };
   const input = pickInput({
+    genre: merged.genre,
     dimension: merged.dimension,
-    difficulty: merged.difficulty,
+    difficulty: merged.difficultyId || merged.difficulty,
     place: merged.place,
     fear: merged.fear,
     task: merged.task,

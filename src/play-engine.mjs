@@ -105,12 +105,31 @@ export function hiddenUnlocked(run) {
 /** 抉择回合才给的两个方向性选项 */
 export const STANCE_ACTIONS = ['careful', 'bold'];
 
+const PLAY_TERMS = {
+  urban_martial: { sanity: '战意', clue: '情报', item: '战利品', rule: '战术', observe: '侦察', follow: '按战术行动', force: '强攻', investigate: '追查源头' },
+  cultivation: { sanity: '心神', clue: '悟机', item: '灵物', rule: '法则', observe: '探查', follow: '依照功法', force: '强行破阵', investigate: '追溯因果' },
+};
+
+export function playTerms(record) {
+  return PLAY_TERMS[record?.genre] || { sanity: '理智', clue: '线索', item: '残片', rule: '规矩', observe: '观察', follow: '守规矩', force: '强闯', investigate: '追查真相' };
+}
+
+function localizePlayText(text, record) {
+  if (!record?.genre || record.genre === 'horror') return text;
+  const terms = playTerms(record);
+  return String(text).replaceAll('理智', terms.sanity).replaceAll('线索', terms.clue)
+    .replaceAll('残片', terms.item).replaceAll('规矩', terms.rule)
+    .replaceAll('规则判定', `${terms.rule}检定`).replaceAll('规则反噬', `${terms.rule}反噬`)
+    .replaceAll('规则', terms.rule);
+}
+
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
 /** 开一局。record 只需要 endings / entities / keyChoices / difficulty 这几项。 */
 export function createRun(record, options = {}) {
   const difficulty = String(record?.difficulty || '微恐');
-  const startSanity = DIFFICULTY_SANITY[difficulty] || DIFFICULTY_SANITY['微恐'];
+  const difficultyById = { mild: '微恐', thriller: '惊悚', gloomy: '阴沉', nightmare: '极致' };
+  const startSanity = DIFFICULTY_SANITY[difficulty] || DIFFICULTY_SANITY[difficultyById[record?.difficultyId]] || DIFFICULTY_SANITY['微恐'];
 
   const run = {
     record,
@@ -133,7 +152,8 @@ export function createRun(record, options = {}) {
     // 照做过几条规矩：每次成功的"守规矩"吃掉一条，从记录的规则里按顺序取
     ruleCursor: 0,
   };
-  run.log.push({ kind: 'start', text: `你踏进「${record?.title || '副本'}」。理智 ${startSanity}，时间 ${run.time}。` });
+  const terms = playTerms(record);
+  run.log.push({ kind: 'start', text: `你踏进「${record?.title || '副本'}」。${terms.sanity} ${startSanity}，时间 ${run.time}。` });
   return run;
 }
 
@@ -177,7 +197,12 @@ export function currentEncounter(run) {
     };
   }
 
-  return { kind: 'plain', title: '走廊', text: '走廊尽头又是一段楼梯，你分不清来过几次。', hint: '' };
+  const fallback = run.record?.genre === 'cultivation'
+    ? { title: '灵脉岔口', text: '两条石阶都沾着新鲜灵露，远处的阵铃每隔一刻响一次。' }
+    : run.record?.genre === 'urban_martial'
+      ? { title: '街区交界', text: '警戒线外的路灯仍亮着，巡查广播每隔一刻更新一次封锁范围。' }
+      : { title: '走廊', text: '走廊尽头又是一段楼梯，你分不清来过几次。' };
+  return { kind: 'plain', ...fallback, hint: '' };
 }
 
 /** 本回合可用的行动：抉择回合给方向性选项，其余给常规三种 */
@@ -190,8 +215,10 @@ export function choicesFor(run) {
   // 隐藏路线解锁时再往后加一个，永远放最后，避免把常规选项挤掉
   const idsFinal = hiddenUnlocked(run) ? [...ids, 'investigate'] : ids;
 
+  const terms = playTerms(run.record);
   return idsFinal.map((id) => {
     const action = ACTIONS[id];
+    const label = id === 'observe' ? terms.observe : id === 'follow' ? terms.follow : id === 'force' ? terms.force : id === 'investigate' ? terms.investigate : action.label;
     let note = '';
     if (id === 'follow' || id === 'careful') {
       note =
@@ -199,7 +226,7 @@ export function choicesFor(run) {
           ? '线索够，心里有底：理智 +1'
           : '线索不够，只能凭感觉：理智 -1';
     }
-    return { id, label: action.label, desc: action.desc, note };
+    return { id, label, desc: localizePlayText(action.desc, run.record), note: localizePlayText(note, run.record) };
   });
 }
 
@@ -230,8 +257,9 @@ export function applyChoice(run, actionId) {
     const entityList = Array.isArray(run.record?.entities) ? run.record.entities : [];
     if (entityList.length && next.turn % 4 === 0 && next.items.length < 2) {
       const pick = entityList[next.turn % entityList.length];
+      const terms = playTerms(run.record);
       const item = {
-        name: `${pick?.name || '无名之物'}的残片`,
+        name: `${pick?.name || '无名之物'}的${terms.item}`,
         from: pick?.name || '',
         turn: next.turn,
       };
@@ -368,6 +396,11 @@ export function applyChoice(run, actionId) {
   if (next.time <= 0) {
     return finish(next, 'out-of-time');
   }
+  if (run.record?.genre && run.record.genre !== 'horror') {
+    for (let i = run.log.length; i < next.log.length; i += 1) {
+      next.log[i] = { ...next.log[i], text: localizePlayText(next.log[i].text, run.record) };
+    }
+  }
   return next;
 }
 
@@ -377,9 +410,19 @@ export function applyChoice(run, actionId) {
  * 不影响结局档位（那是线索决定的），只影响"离开时身上多了什么"。
  * 这样选择和结果之间多一层：同一个结局，因为走法不同，收尾也不一样。
  */
-export function sideEffectFor(cost = 0) {
+export function sideEffectFor(cost = 0, genre = 'horror') {
   const n = Math.max(0, Number(cost) || 0);
   if (n === 0) return null;
+  if (genre === 'urban_martial') {
+    if (n <= 2) return { level: 'light', text: '代价较轻：离场后肌肉仍在发颤，短时间无法稳定运劲。' };
+    if (n <= 5) return { level: 'medium', text: '代价明显：气血运行变慢，下一次训练必须从基础调息开始。' };
+    return { level: 'heavy', text: '代价沉重：一段时间内无法调动惯用招式，行动记录也留下了你的真实身份。' };
+  }
+  if (genre === 'cultivation') {
+    if (n <= 2) return { level: 'light', text: '代价较轻：离场后灵力运行迟滞，需要静坐一刻才能恢复。' };
+    if (n <= 5) return { level: 'medium', text: '代价明显：一缕神识留在阵中，短期内无法完整运转本命功法。' };
+    return { level: 'heavy', text: '代价沉重：境界根基出现裂隙，必须偿还一段未结的因果才能修复。' };
+  }
   if (n <= 2) return { level: 'light', text: '代价较轻：事后只是有点恍惚，像是少睡了一夜。' };
   if (n <= 5) return { level: 'medium', text: '代价明显：你记得每一步，却记不清自己当时为什么那么做。' };
   return { level: 'heavy', text: '代价沉重：有些东西被留在了里面，再也找不回来。' };
@@ -427,11 +470,11 @@ export function endingMatchScore(ending, run) {
   };
 
   const keywords = [
-    [/照做|守规矩|按规则|规矩/, signals.rule],
-    [/看清|观察|线索/, signals.clueHigh],
+    [/照做|守规矩|按规则|规矩|按战术|遵循招式|遵循功法|遵循法则/, signals.rule],
+    [/看清|观察|线索|情报|悟机|阵眼/, signals.clueHigh],
     [/冒进|强闯|冒险|押上|闯过/, signals.bold],
     [/稳妥|谨慎/, signals.steady],
-    [/道具|残片|随身/, signals.sawItems],
+    [/道具|残片|随身|战利品|灵物|法器/, signals.sawItems],
   ];
 
   // 条件里可能是否定句（"没有看清规则就离开"）。只判关键词本身会反着匹配上，
@@ -453,6 +496,7 @@ export function endingMatchScore(ending, run) {
 /** 结算：把结局对到 record.endings 上 */
 function finish(run, reason) {
   const endings = Array.isArray(run.record?.endings) ? run.record.endings : [];
+  const terms = playTerms(run.record);
   const stance = run.stance || 0;
 
   let kind;
@@ -491,38 +535,35 @@ function finish(run, reason) {
   const ending = endings[index] || null;
 
   const label = {
-    lost: '理智归零',
-    best: '带着足够线索离开',
+    lost: `${terms.sanity}耗尽`,
+    best: `带着足够${terms.clue}离开`,
     normal: stance >= 0 ? '勉强离开' : '侥幸离开（冒进）',
     bad: '空手而归',
   }[kind];
 
+  const sideEffect = sideEffectFor(run.cost || 0, run.record?.genre);
+  const finalLog = [
+      ...run.log,
+      {
+        kind: 'end',
+        text: `结算：${label}（${terms.clue} ${run.clue}，剩余时间 ${run.time}，${terms.sanity} ${run.sanity}，倾向 ${
+          stance > 0 ? `谨慎 +${stance}` : stance < 0 ? `冒进 ${stance}` : '中立'
+        }）`,
+      },
+      ...(matchedEnding
+        ? [{ kind: 'match', text: `你走到了「${matchedEnding.item.title}」——这一路的做法对上了它的条件：${matchedEnding.item.condition}` }]
+        : []),
+      ...(sideEffect ? [{ kind: 'cost', text: `代价 ${run.cost}：${sideEffect.text}` }] : []),
+    ];
   return {
     ...run,
     status: 'ended',
     endingKind: kind,
     ending,
-    sideEffect: sideEffectFor(run.cost || 0),
-    log: [
-      ...run.log,
-      {
-        kind: 'end',
-        text: `结算：${label}（线索 ${run.clue}，剩余时间 ${run.time}，理智 ${run.sanity}，倾向 ${
-          stance > 0 ? `谨慎 +${stance}` : stance < 0 ? `冒进 ${stance}` : '中立'
-        }）`,
-      },
-      ...(matchedEnding
-        ? [
-            {
-              kind: 'match',
-              text: `你走到了「${matchedEnding.item.title}」——这一路的做法对上了它的条件：${matchedEnding.item.condition}`,
-            },
-          ]
-        : []),
-      ...(sideEffectFor(run.cost || 0)
-        ? [{ kind: 'cost', text: `代价 ${run.cost}：${sideEffectFor(run.cost || 0).text}` }]
-        : []),
-    ],
+    sideEffect,
+    log: run.record?.genre && run.record.genre !== 'horror'
+      ? finalLog.map((entry) => ({ ...entry, text: localizePlayText(entry.text, run.record) }))
+      : finalLog,
   };
 }
 

@@ -12,11 +12,15 @@ import {
   DIFFICULTIES,
   DEFAULT_DIFFICULTY,
   DEFAULTS,
+  dimensionBrief,
   findDimension,
   findDifficulty,
+  findGenre,
+  genreBrief,
+  difficultyForGenre,
   imageForPlace,
 } from '../server/catalog.mjs';
-import { buildUserPrompt, SYSTEM_PROMPT } from '../server/prompt.mjs';
+import { buildUserPrompt, SYSTEM_PROMPT, systemPromptFor } from '../server/prompt.mjs';
 import { extractJson, stripLeadingIndex, findMirroredRules, validateRecord, makeCaseId, salvageRecord, contentWarnings } from '../server/validate.mjs';
 
 let pass = 0;
@@ -77,6 +81,33 @@ console.log('== 维度字段完整 ==');
   }
   check('六个维度都带 world/sense/law/clue/escape', missing.length === 0, missing.join(', '));
   check('维度数量是 6', DIMENSIONS.length === 6, String(DIMENSIONS.length));
+}
+
+console.log('== 新题材目录与提示词 ==');
+{
+  const genres = genreBrief();
+  check('三个题材都公开到元数据', genres.length === 3, String(genres.length));
+  for (const id of ['urban_martial', 'cultivation']) {
+    const genre = findGenre(id);
+    const dimension = findDimension(genre.defaults.dimension);
+    const difficulty = difficultyForGenre(findDifficulty('mild'), genre);
+    const prompt = buildUserPrompt({
+      genre,
+      dimension,
+      difficulty,
+      fear: genre.defaults.source,
+      task: genre.defaults.task,
+      place: { name: genre.defaults.place, custom: false },
+      size: '中型副本',
+      style: genre.defaults.style,
+      type: genre.defaults.type,
+    });
+    check(`${genre.name}默认维度属于本题材`, genre.dimensionIds.includes(dimension.id));
+    check(`${genre.name}默认维度可以解析`, Boolean(dimension?.law && dimension?.clue && dimension?.escape));
+    check(`${genre.name}核心机制进入用户提示词`, prompt.includes(genre.sourceEngines[genre.defaults.source]));
+    check(`${genre.name}使用独立系统提示词`, systemPromptFor(genre) !== SYSTEM_PROMPT);
+  }
+  check('全部题材维度可供元数据使用', dimensionBrief().length === 11, String(dimensionBrief().length));
 }
 
 /* ─────────────────────────────────────── 维度真的进了提示词 ─────────── */

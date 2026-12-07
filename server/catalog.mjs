@@ -78,13 +78,23 @@ export const DIMENSIONS = [
 
 /** 前端下拉只需要 id + name + 一句说明 */
 export function dimensionBrief() {
-  return DIMENSIONS.map((d) => ({ id: d.id, name: d.name, world: d.world }));
+  return ALL_DIMENSIONS.map((d) => ({ id: d.id, name: d.name, world: d.world }));
 }
 
 export function findDimension(value) {
   if (!value) return null;
-  return DIMENSIONS.find((d) => d.id === value || d.name === value) || null;
+  return ALL_DIMENSIONS.find((d) => d.id === value || d.name === value) || null;
 }
+
+const GENRE_DIMENSIONS = [
+  { id: 'city', name: '现代都市', world: '超凡力量已进入现代城市秩序，普通生活与武者体系并行', sense: '写出可辨认的现代设施、城市职业和武道体系相遇的具体现场', law: '力量等级、公共规则和城市设施共同限制行动；超凡能力不能无代价地解决一切', clue: '线索来自监控盲区、训练记录、执法流程、能量残留与人物选择', escape: '找出能力或制度的限制，在城市规则允许的窗口完成目标并撤离' },
+  { id: 'martial-realm', name: '武道秘境', world: '被封存的武道空间按明确的试炼法则运行', sense: '秘境中的擂台、碑刻、机关与灵能设施体现成体系的武学传承', law: '境界差距、招式条件和场地结构决定胜负；每种强力招式都有可观察的破绽或代价', clue: '通过招式起手、气血节律、场地磨损和前人试炼记录推断破局方式', escape: '完成试炼要求或利用招式与场地之间的限制打开出口' },
+  { id: 'mortal-realm', name: '凡俗界', world: '修行者隐于凡人社会，灵气与世俗秩序同时发挥作用', sense: '市镇、山野、宗族与坊市中能观察到灵气影响日常生活的具体痕迹', law: '修为受到灵气、法器、功法条件与身份关系限制，不能无代价地越阶解决问题', clue: '线索来自灵脉流向、符箓残痕、宗门文书、丹药反应与人物因果', escape: '厘清因果和修行限制，沿灵气节点或约定条件离开现场' },
+  { id: 'sect-realm', name: '宗门洞天', world: '宗门内部洞天以门规、师承、阵法与修为共同维持', sense: '殿阁、灵田、藏经处与护山阵法呈现具体的修行生活和组织秩序', law: '阵法按阵眼和时辰运转，门规约束身份与行动；破阵需要可验证的阵理', clue: '比对阵纹、功法批注、值守交接与灵植变化来推断阵法和人物关系', escape: '找到阵法的生门或履行洞天认可的离开条件' },
+  { id: 'ancient-realm', name: '上古遗境', world: '上古遗迹保存着一套已失传但仍按自身逻辑运作的天地秩序', sense: '遗迹建筑、法器、铭文和地貌变化都来自同一文明与修行体系', law: '禁制依照阵眼、灵气周期和修为门槛运行，触发与解除都应留下迹象', clue: '从残缺铭文、法器损耗、灵气涨落和历次探索记录还原禁制规律', escape: '补全禁制缺失的条件，或在灵气周期转换时通过遗境边界' },
+];
+
+const ALL_DIMENSIONS = [...DIMENSIONS, ...GENRE_DIMENSIONS];
 
 /* ─────────────────────────────────────────── 难度 ───────────────────── */
 
@@ -178,7 +188,7 @@ export const FEAR_ENGINES = {
   认知与现实: '同一现场被不同人描述成互不相容的版本，只有一个版本能留下痕迹',
 };
 
-export const STYLES = ['中式恐怖', '日式怪谈', '克苏鲁', '无限流', '自定义'];
+export const STYLES = ['中式恐怖', '日式怪谈', '克苏鲁', '无限流', '自定义', '都市怪谈'];
 export const SIZES = ['小型副本', '中型副本', '大型副本'];
 export const TYPES = ['恐怖探索', '规则怪谈', '解谜推理', '诡异都市', '生存种田'];
 
@@ -198,13 +208,15 @@ export const FALLBACK_IMAGES = [
   '/assets/covers/village.svg',
 ];
 
-export function imageForPlace(place) {
-  const hit = PLACES.find((p) => p.name === place);
+export function imageForPlace(place, genreId = 'horror') {
+  const genre = findGenre(genreId);
+  const hit = genre.places.find((p) => p.name === place);
   if (hit) return hit.image;
   // 自定义地点没有专属封面：按名字做个稳定哈希，保证同一地点每次用同一张图
   let h = 0;
   const text = String(place || '');
   for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) >>> 0;
+  if (genre.id !== 'horror') return genre.image;
   return FALLBACK_IMAGES[h % FALLBACK_IMAGES.length];
 }
 
@@ -217,6 +229,91 @@ export const TASKS = [
   '调查异常生态',
   '建立临时据点',
 ];
+
+/** 顶层题材配置：各题材拥有自己的地点、核心驱动力、目标与视觉方向。 */
+export const GENRES = [
+  {
+    id: 'horror', name: '恐怖怪谈', icon: 'moon', image: '/assets/covers/clocktower.webp',
+    description: '规则、异常与隐藏真相驱动的怪谈副本', sourceLabel: '恐怖来源',
+    sources: FEAR_SOURCES, sourceEngines: FEAR_ENGINES, places: PLACES, tasks: TASKS, types: TYPES, styles: STYLES,
+    dimensionIds: ['reality', 'mirror', 'dream', 'timeslip', 'rulebound', 'otherworld'],
+    difficultyNames: { mild: '微恐', thriller: '惊悚', gloomy: '致郁', nightmare: '极致' },
+    defaults: { dimension: 'reality', place: '钟楼废墟', source: '记忆与身份', task: '寻找遗失的钥匙', type: '恐怖探索', style: '中式恐怖' },
+    resources: { sanity: '理智', clue: '线索', item: '残片', rule: '规矩', source: '异常' },
+  },
+  {
+    id: 'urban_martial', name: '都市高武', icon: 'martial', image: '/assets/genres/urban-high-martial.webp',
+    description: '现代城市秩序与可量化武道力量交锋', sourceLabel: '核心冲突',
+    sources: ['武道等级差', '异兽灾害', '势力争夺', '资源配给', '执法边界', '秘境失控'],
+    sourceEngines: {
+      武道等级差: '境界差距决定基础优势，但招式启动、场地和资源条件可被观察并利用',
+      异兽灾害: '异兽按可辨认的生态和袭击周期活动，城市防线与疏散流程影响局势',
+      势力争夺: '武馆、财团、官方机构或地下组织围绕明确利益竞争，各方行动留下证据',
+      资源配给: '灵能材料、药剂和训练名额受到制度限制，每次获取都伴随可见代价',
+      执法边界: '超凡力量受城市法规和执法流程约束，行动选择会改变证据与责任归属',
+      秘境失控: '秘境入口、能量潮汐和撤离窗口按固定规律变化，强行突破会付出明确代价',
+    },
+    places: ['超凡者训练中心', '旧城区地下擂台', '异兽隔离区', '城市防线哨站', '武道学院演武场', '秘境应急入口'].map((name) => ({ name, image: '/assets/genres/urban-high-martial.webp' })),
+    tasks: ['护送觉醒者撤离', '查明异兽入侵源头', '争夺限量修炼资源', '完成武馆晋级试炼', '封闭失控秘境入口', '取回行动记录与证据'],
+    types: ['城市调查', '武道试炼', '异兽生存', '势力博弈', '秘境探索'],
+    styles: ['现代武道', '赛博武道', '热血竞技', '城市暗战'],
+    dimensionIds: ['city', 'martial-realm', 'otherworld', 'timeslip', 'mirror', 'reality'],
+    difficultyNames: { mild: '入门', thriller: '进阶', gloomy: '危局', nightmare: '绝境' },
+    defaults: { dimension: 'city', place: '超凡者训练中心', source: '武道等级差', task: '完成武馆晋级试炼', type: '武道试炼', style: '现代武道' },
+    resources: { sanity: '战意', clue: '情报', item: '战利品', rule: '战术', source: '冲突' },
+  },
+  {
+    id: 'cultivation', name: '修仙玄幻', icon: 'cultivation', image: '/assets/genres/cultivation-xianxia.webp',
+    description: '功法、境界、因果与天地灵脉构成修行世界', sourceLabel: '核心因果',
+    sources: ['功法反噬', '宗门因果', '灵脉枯竭', '法器认主', '境界瓶颈', '上古禁制'],
+    sourceEngines: {
+      功法反噬: '功法按明确的行气次序运转，错漏会留下可观察的经脉、灵息或环境反应',
+      宗门因果: '师承、门规和利益关系持续影响人物选择，承诺与违约都有具体后果',
+      灵脉枯竭: '灵气沿固定脉络和周期流动，抽取、堵塞或转移都会改变周遭现象',
+      法器认主: '法器根据灵力、誓约或旧主印记回应，认主条件可以通过试验确认',
+      境界瓶颈: '修行者受境界、心境和资源制约，突破有前兆且要付出可感知代价',
+      上古禁制: '禁制依照阵眼、时辰和修为门槛运行，找到缺失条件才能安全解除',
+    },
+    places: ['青崖宗外门', '云海试剑台', '废弃灵石矿脉', '上古洞府入口', '边境修士坊市', '封印古战场'].map((name) => ({ name, image: '/assets/genres/cultivation-xianxia.webp' })),
+    tasks: ['护送灵药返回宗门', '查明灵脉枯竭原因', '通过外门晋升试炼', '寻回失落的本命法器', '破解洞府禁制取回玉简', '完成师门交付的因果委托'],
+    types: ['宗门试炼', '洞府探秘', '修行突破', '因果调查', '秘境生存'],
+    styles: ['古典仙侠', '东方玄幻', '水墨志怪', '山海异闻'],
+    dimensionIds: ['mortal-realm', 'sect-realm', 'ancient-realm', 'otherworld', 'timeslip', 'dream'],
+    difficultyNames: { mild: '初窥', thriller: '精进', gloomy: '险境', nightmare: '绝境' },
+    defaults: { dimension: 'mortal-realm', place: '青崖宗外门', source: '功法反噬', task: '通过外门晋升试炼', type: '宗门试炼', style: '古典仙侠' },
+    resources: { sanity: '心神', clue: '悟机', item: '灵物', rule: '法则', source: '因果' },
+  },
+];
+
+export function findGenre(value) {
+  return GENRES.find((genre) => genre.id === value || genre.name === value) || GENRES[0];
+}
+
+export function genreBrief() {
+  return GENRES.map(({ id, name, icon, image, description, sourceLabel, sources, places, tasks, types, styles, dimensionIds, defaults, resources, difficultyNames }) => ({
+    id, name, icon, image, description, sourceLabel, sources,
+    places: places.map((place) => place.name), tasks, types, styles, dimensionIds, defaults, resources, difficultyNames,
+  }));
+}
+
+export function difficultyForGenre(difficulty, genre) {
+  if (!difficulty || genre?.id === 'horror') return difficulty;
+  const name = genre?.difficultyNames?.[difficulty.id] || difficulty.name;
+  const labels = genre?.id === 'cultivation'
+    ? { mild: '初窥·稳步', thriller: '精进·常规', gloomy: '险境·高压', nightmare: '绝境·极限' }
+    : { mild: '入门·低压', thriller: '进阶·标准', gloomy: '高压·危局', nightmare: '极限·绝境' };
+  return {
+    ...difficulty,
+    name,
+    label: labels[difficulty.id] || name,
+    tone: '以清晰的行动目标和可验证的机制推进情节，难度由信息、资源与代价共同决定',
+    pressure: difficulty.id === 'mild' ? '低压力探索，留有充足时间观察和撤离' : difficulty.pressure,
+    consequence: difficulty.id === 'mild'
+      ? '错误选择会造成可恢复的资源损失，不使用无提示的致命惩罚'
+      : '每项重大能力、资源和关系变化都要付出可感知且可追踪的代价',
+    forbidden: ['无预警的致命后果', '无代价越阶解决所有问题', '无法通过观察验证的机制'],
+  };
+}
 
 /* ─────────────────────────────────────────── 表单默认值 ─────────────── */
 

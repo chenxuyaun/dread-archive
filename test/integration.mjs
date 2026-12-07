@@ -11,9 +11,15 @@
  */
 
 import http from 'node:http';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const UPSTREAM_PORT = 18799;
 const APP_PORT = 18732;
+// Even when this test is run directly, keep its SQLite writes out of the project data directory.
+const DATA_DIR = process.env.DATA_DIR || mkdtempSync(join(tmpdir(), 'dread-integration-'));
+process.env.DATA_DIR = DATA_DIR;
 
 /* ─────────────────────────────────────── 假上游 ─────────────────────── */
 
@@ -61,12 +67,18 @@ const MIRRORED_RECORD = {
 
 let upstreamMode = 'good';
 let upstreamHits = 0;
+let lastUpstreamRequest = null;
 
 const upstream = http.createServer((req, res) => {
   upstreamHits += 1;
   let body = '';
   req.on('data', (chunk) => (body += chunk));
   req.on('end', () => {
+    try {
+      lastUpstreamRequest = JSON.parse(body);
+    } catch {
+      lastUpstreamRequest = null;
+    }
     const send = (obj) => {
       const buf = Buffer.from(JSON.stringify(obj), 'utf8');
       res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': buf.length });
@@ -137,6 +149,15 @@ delete process.env.MAX_TOKENS;
 await import('../server/server.mjs');
 await new Promise((resolve) => setTimeout(resolve, 300));
 
+console.log('== 题材元数据 ==');
+{
+  const res = await fetch(`http://127.0.0.1:${APP_PORT}/api/meta`);
+  const meta = await res.json();
+  check('公开三个可选题材', meta.genres?.length === 3, String(meta.genres?.length));
+  check('公开都市高武与修仙玄幻', ['urban_martial', 'cultivation'].every((id) => meta.genres.some((genre) => genre.id === id)));
+  check('公开 11 个可选维度', meta.dimensions?.length === 11, String(meta.dimensions?.length));
+}
+
 const input = {
   dimension: '时间夹层',
   difficulty: '微恐',
@@ -172,6 +193,44 @@ console.log('== 正常生成 ==');
     check('封面图已挂上', String(r.image).includes('/assets/covers/'), r.image);
     check('标记来源 model', r.source === 'model');
     check('一次尝试通过', json.attempts === 1, String(json.attempts));
+  }
+}
+
+console.log('== 都市高武与修仙玄幻生成链路 ==');
+{
+  const cases = [
+    {
+      id: 'urban_martial', name: '都市高武', dimension: 'city', dimensionName: '现代都市',
+      place: '超凡者训练中心', fear: '武道等级差', task: '完成武馆晋级试炼',
+      type: '武道试炼', style: '现代武道', image: '/assets/genres/urban-high-martial.webp', marker: '武道体系',
+    },
+    {
+      id: 'cultivation', name: '修仙玄幻', dimension: 'mortal-realm', dimensionName: '凡俗界',
+      place: '青崖宗外门', fear: '功法反噬', task: '通过外门晋升试炼',
+      type: '宗门试炼', style: '古典仙侠', image: '/assets/genres/cultivation-xianxia.webp', marker: '中文修仙玄幻互动副本设计师',
+    },
+  ];
+  for (const item of cases) {
+    upstreamMode = 'good';
+    upstreamHits = 0;
+    const { json } = await post('/api/generate', {
+      ...input,
+      genre: item.id,
+      dimension: item.dimension,
+      place: item.place,
+      fear: item.fear,
+      task: item.task,
+      type: item.type,
+      style: item.style,
+    });
+    check(`${item.name}生成成功`, json?.ok === true, JSON.stringify(json).slice(0, 120));
+    if (!json?.ok) continue;
+    check(`${item.name}题材与维度保留`, json.record.genre === item.id && json.record.dimension === item.dimensionName);
+    check(`${item.name}题材图片正确`, json.record.image === item.image, json.record.image);
+    check(`${item.name}题材规则进入模型系统提示`, lastUpstreamRequest?.messages?.[0]?.content.includes(item.marker));
+    check(`${item.name}维度与核心冲突进入用户提示`,
+      lastUpstreamRequest?.messages?.[1]?.content.includes(item.dimensionName) &&
+      lastUpstreamRequest?.messages?.[1]?.content.includes(item.fear));
   }
 }
 
@@ -246,6 +305,7 @@ console.log('== 输入防护 ==');
 
   const health = await (await fetch(`http://127.0.0.1:${APP_PORT}/api/health`)).json();
   check('health 报已配置', health.configured === true);
+  check('health 的维度数与元数据一致', health.dimensions === 11, String(health.dimensions));
   check('health 不返回密钥', !JSON.stringify(health).includes('test-key-not-real'));
   check('health 报 maxTokens 由上游决定', health.maxTokens === 'upstream-default', String(health.maxTokens));
 }

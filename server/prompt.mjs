@@ -121,20 +121,56 @@ endings 的 condition 里不许出现「照做规矩 1、2、3」「无视第 6 
 keyChoices、entities 的数量按下文【难度约束】里给的区间给，不要多也不要少。
 entities 一个都不能缺——缺了这份档案就不完整，也无法生成怪物配图。`;
 
+const NON_HORROR_SYSTEM_PROMPTS = {
+  urban_martial: `你是一名中文都市高武互动副本设计师。写出可直接游玩的结构化档案，重点是现代城市秩序、武道体系、势力关系与行动代价。
+
+必须遵守：
+1. 武道境界、招式条件、能量或体力限制必须前后一致；强者不能无代价解决所有问题。
+2. 现代社会要真实参与事件：执法、交通、通讯、学校、公司或城市防线至少有一项改变玩家选择。
+3. 规则写成玩家能观察、验证和利用的规律。力量差距必须有可推理的突破口，不能靠突然爆种。
+4. 实体可以是武者、异兽、组织成员或超凡现象；写清行为、弱点和辨认线索，避免套用恐怖怪物模板。
+5. 抉择、代价与结局必须从同一套武道和城市机制推出，成功也要付出具体代价。
+6. 用简体中文，写可观察的行动和结果，避免空洞的热血口号。
+
+结局 condition 必须能由试玩行为判定，优先使用这些信号：按战术/遵循招式、看清情报、冒进/强闯、稳妥/谨慎、道具/战利品。
+严格输出 JSON，不得加解释或 Markdown：
+{"title":"标题，6-14字","intro":"第二人称简介，120-200字","place":"具体地点","task":"可判定任务","mechanism":"可观察的武道/城市运行机制，100-180字","rules":["3-8条可验证的行动规则"],"entities":[{"name":"实体名","form":"外形和出现方式","behavior":"行为规律","tell":"识别或反制线索"}],"truth":"解释机制、利益与代价，80-150字","keyChoices":[{"choice":"具体取舍","consequence":"可推导后果"}],"reward":"具体收益","cost":"具体代价","endings":[{"title":"结局名","condition":"含一个可判定试玩信号","text":"结局描写，60-120字"}]}
+实体和关键选择数量必须服从用户给出的难度区间，且实体不能为空。`,
+  cultivation: `你是一名中文修仙玄幻互动副本设计师。写出可直接游玩的结构化档案，重点是功法、境界、宗门关系、灵脉、法器和因果。
+
+必须遵守：
+1. 修为境界、功法条件、灵气来源、法器能力和禁制规则必须自洽；不可把未知设定当作万能解法。
+2. 修行体系要进入行动因果：每次突破、施法、取用资源或违背门规都应有可观察条件与代价。
+3. 规则写成玩家能观察、验证和利用的规律。阵法、灵脉和因果都要留下线索，不能靠猜或临时天降机缘。
+4. 实体可以是修士、灵兽、器灵、阵灵或遗迹现象；写清行为、限制和识别线索，避免套用恐怖怪物模板。
+5. 抉择、收益、代价与结局必须从同一套修行体系推出；成功也要付出具体代价。
+6. 用简体中文，写具体人物、物件与行动，避免堆砌境界名词和空泛古风句。
+
+结局 condition 必须能由试玩行为判定，优先使用这些信号：遵循功法/法则、悟出线索/看清阵眼、冒进/强闯、稳妥/谨慎、法器/灵物。
+严格输出 JSON，不得加解释或 Markdown：
+{"title":"标题，6-14字","intro":"第二人称简介，120-200字","place":"具体地点","task":"可判定任务","mechanism":"可观察的修行/灵脉/阵法机制，100-180字","rules":["3-8条可验证的行动规则"],"entities":[{"name":"实体名","form":"形态和出现方式","behavior":"行为规律","tell":"识别或破解线索"}],"truth":"解释机制、因果与代价，80-150字","keyChoices":[{"choice":"具体取舍","consequence":"可推导后果"}],"reward":"具体收益","cost":"具体代价","endings":[{"title":"结局名","condition":"含一个可判定试玩信号","text":"结局描写，60-120字"}]}
+实体和关键选择数量必须服从用户给出的难度区间，且实体不能为空。`,
+};
+
+export function systemPromptFor(genre) {
+  return NON_HORROR_SYSTEM_PROMPTS[genre?.id] || SYSTEM_PROMPT;
+}
+
 /**
  * 组装 user 提示。
  * 这里只做「把参数翻译成人话」，不做任何模型调用，方便单测。
  */
 export function buildUserPrompt(input = {}) {
-  const { dimension, difficulty, fear, task, place, size, style, type, prompt, title, mechanism, cost, series } = input;
+  const { genre, dimension, difficulty, fear, task, place, size, style, type, prompt, title, mechanism, cost, series } = input;
 
   const lines = [];
 
   lines.push('【本次副本参数】');
+  lines.push(`- 顶层题材：${genre?.name || '恐怖怪谈'}`);
   lines.push(`- 地点：${place.name}${place.custom ? '（用户自定义）' : ''}`);
   lines.push(`- 维度：${dimension.name} —— ${dimension.world}`);
   lines.push(`- 任务目标：${task}`);
-  lines.push(`- 恐怖来源：${fear}`);
+  lines.push(`- ${genre?.sourceLabel || '恐怖来源'}：${fear}`);
   lines.push(`- 副本类型：${type}`);
   lines.push(`- 副本规模：${size}`);
   lines.push(`- 主题风格：${style}`);
@@ -148,9 +184,9 @@ export function buildUserPrompt(input = {}) {
   lines.push(`- 逃离方式：${dimension.escape}`);
 
   lines.push('');
-  lines.push('【恐怖来源如何参与世界运转】');
-  lines.push(`- ${fear}：${FEAR_ENGINES[fear] || '让这一来源成为异常能够持续运转的经济或规则基础'}`);
-  lines.push('- 要求：恐怖来源必须是这个世界得以运转的一部分，不能只是背景装饰。');
+  lines.push(`【${genre?.sourceLabel || '恐怖来源'}如何参与世界运转】`);
+  lines.push(`- ${fear}：${genre?.sourceEngines?.[fear] || FEAR_ENGINES[fear] || '让这一核心驱动力成为世界运行与玩家选择的一部分'}`);
+  lines.push(`- 要求：${genre?.sourceLabel || '恐怖来源'}必须进入事件因果与玩法，不能只是背景装饰。`);
 
   lines.push('');
   lines.push(`【难度约束：${difficulty.label}】`);
@@ -164,12 +200,12 @@ export function buildUserPrompt(input = {}) {
     lines.push('');
     lines.push('【本难度的档案体量（校验器按这个卡）】');
     lines.push(`- 入场规则：${s.rulesMin}-${s.rulesMax} 条`);
-    lines.push(`- 实体（怪物）：${s.entitiesMin}-${s.entitiesMax} 个`);
+    lines.push(`- 角色或实体：${s.entitiesMin}-${s.entitiesMax} 个`);
     lines.push(`- 关键抉择：${s.choicesMin}-${s.choicesMax} 条`);
     lines.push(
       s.rulesMin >= 6
         ? '- 规则越难越多，但每条仍要短、可验证；不要用长段落凑数。'
-        : '- 规则少不等于简单：留白和错位感要比堆数量更吓人。'
+        : '- 规则少不等于简单：每条都要服务于行动、判断或代价，避免为凑数重复表达。'
     );
   }
 

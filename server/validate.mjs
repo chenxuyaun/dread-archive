@@ -18,11 +18,11 @@ import { imageForPlace } from './catalog.mjs';
  * 改关键词必须两边一起改，否则那条用例会红。
  */
 export const ENDING_SIGNALS = [
-  /照做|守规矩|按规则|规矩/,
-  /看清|观察|线索/,
+  /照做|守规矩|按规则|规矩|按战术|遵循招式|遵循功法|遵循法则/,
+  /看清|观察|线索|情报|悟机|阵眼/,
   /冒进|强闯|冒险|押上|闯过/,
   /稳妥|谨慎/,
-  /道具|残片|随身/,
+  /道具|残片|随身|战利品|灵物|法器/,
 ];
 
 /** 条件里有没有可判定信号（否定句也算有——它表达的是"没做到"，同样可判定） */
@@ -184,7 +184,7 @@ export function contentWarnings(record) {
   // 套话检查：提示词里已经禁了这些词，所以**一个都要报**。
   // 之前定的是"命中 2 个以上才报"，结果真实生成里只出现一个"忽明忽暗"时被漏掉，
   // 阈值是凑出来的噪音控制，不是判定标准。
-  const cliches = clichesIn(record);
+  const cliches = record?.genre && record.genre !== 'horror' ? [] : clichesIn(record);
   if (cliches.length >= 1) {
     warnings.push({
       field: 'text',
@@ -205,7 +205,7 @@ export function contentWarnings(record) {
   // 2. 结局条件是否踩到规则：每个结局至少该和一条规则有交集
   //    「按规则…」「遵守全部…」这类总结式条件天然不点名具体规则，
   //    真模型实测里最佳结局就是这么写的，不该算脱节。
-  const SUMMARY_CONDITION = /(按规则|依照规则|遵守|照做|全部规则|所有规则|每一步都|全程)/;
+  const SUMMARY_CONDITION = /(按规则|依照规则|遵守|照做|全部规则|所有规则|每一步都|全程|按战术|遵循招式|遵循功法|遵循法则)/;
   const detached = endings.filter((ending) => {
     if (!ending?.condition) return false;
     if (SUMMARY_CONDITION.test(ending.condition)) return false;
@@ -498,16 +498,18 @@ export function validateRecord(raw, input) {
    * 更具体、也更好，但它匹配不到预设地点，封面就回落成了不相干的图。
    * 用户选的是哪一类场景，就该出哪一张图。
    */
-  const image = imageForPlace(input.place.name);
+  const image = imageForPlace(input.place.name, input.genre?.id || 'horror');
 
   return {
     ok: true,
     record: {
       id: makeCaseId(input),
+      genre: input.genre?.id || 'horror',
       title,
       intro,
       place,
       dimension: input.dimension.name,
+      difficultyId: input.difficulty.id,
       task,
       fear: input.fear,
       difficulty: input.difficulty.name,
