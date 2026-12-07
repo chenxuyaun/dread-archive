@@ -116,8 +116,8 @@ if (DRY_RUN) {
 
 console.log('== [2/5] 打包上传 ==');
 const tgz = join(tmpdir(), `dread-archive-${Date.now()}.tgz`);
-// 连 test/ 及共享纯函数模块一起上传：Linux 上 server 与 test/graceful.mjs 都可直接引用
-sh('tar', ['-czf', tgz, '-C', APP, 'dist', 'server', 'src/case-auditor.mjs', 'src/play-engine.mjs', 'package.json', 'deploy', 'test', 'tools']);
+// 连 test/ 与 src/ 一起上传：Linux 上 server 与 test/ 都可直接引用共享纯函数模块
+sh('tar', ['-czf', tgz, '-C', APP, 'dist', 'server', 'src', 'package.json', 'deploy', 'test', 'tools']);
 sh('scp', [...SSH, '-q', tgz, `${HOST}:/tmp/dread-archive.tgz`]);
 const sizeMb = (readFileSync(tgz).length / 1024 / 1024).toFixed(2);
 console.log(`   ✓ 已上传（${sizeMb} MB）`);
