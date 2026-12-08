@@ -185,7 +185,16 @@ export async function requestGenerationStream() {
   }
 }
 
+const TERMINAL_STATUS = new Set(["success", "error", "timeout", "empty", "malformed", "demo"]);
+
 export function setGenerateStatus(state, message = "") {
+  // 先记状态再写 DOM：DOM 可能已经不在（用户切到别的页面了），
+  // 记下来才能在切回来时把状态条接上
+  if (TERMINAL_STATUS.has(state)) {
+    appState.lastStatus = { state, message };
+  } else if (state === "loading") {
+    appState.lastStatus = null;
+  }
   const bar = document.querySelector("#generate-status");
   if (!bar) return;
   bar.dataset.state = state;

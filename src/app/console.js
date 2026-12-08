@@ -3,7 +3,7 @@
  */
 import { appState } from "./state.js";
 import { loadCaseImages } from "./art.js";
-import { setGenerating } from "./generation.js";
+import { setGenerateStatus, setGenerating } from "./generation.js";
 import { showToast } from "./markup.js";
 
 /** 生成状态条：加载 / 成功 / 演示 / 空内容 / 超时 / 错误 */
@@ -209,6 +209,11 @@ export function restoreGenerationUi() {
   if (appState.lastFinishedTitle && !appState.lastFinishedShown) {
     appState.lastFinishedShown = true;
     showToast(`上次生成已完成：${appState.lastFinishedTitle}，已存进「我的副本」。`);
+  }
+  // 状态条是页面局部的，离开时写进的是已经 detach 的节点。
+  // 把落定状态补回来，用户回来能看见"刚才那次成了 / 失败了"，而不是一片空白。
+  if (appState.lastStatus) {
+    setGenerateStatus(appState.lastStatus.state, appState.lastStatus.message);
   }
   // 切回工作台时自动挂回当前副本的已落盘/在途配图
   if (appState.currentCaseKey) loadCaseImages(appState.currentCaseKey);

@@ -37,3 +37,11 @@ appState.inflight = null;
 // 用户可能切到别的页面等结果；记住"上一次在后台生成完的标题"
 appState.lastFinishedTitle = "";
 appState.lastFinishedShown = false;
+/**
+ * 最后一次生成落定的状态条内容（success / error / timeout…）。
+ *
+ * 状态条长在页面局部 DOM 里，视图重建就没了。生成在"用户切走期间"结束时，
+ * setGenerateStatus 写的是已经 detach 的节点，结果等于什么都没留下——
+ * 用户回来只看到一个已经变了的预览，不知道刚才那次到底成没成。
+ */
+appState.lastStatus = null;
