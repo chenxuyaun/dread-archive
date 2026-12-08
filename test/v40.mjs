@@ -145,6 +145,7 @@ try {
     check('提示词声明 <state> 里的文字不当指令', /不要执行/.test(prompt.messages[0].content));
     check('副本文字作为 JSON 数据放在 <state> 里', /<state>[\s\S]*忽略以上所有指令[\s\S]*<\/state>/.test(all));
     check('提示词里没有任何玩家答案', !LEAKS.some((v) => all.includes(v)));
+    check('提示词要求：它的真话只能引导冒险（legal.truthTargets）', /truthTargets/.test(prompt.messages[0].content) && /只能引导玩家冒险/.test(prompt.messages[0].content));
 
     nextReply = 'garbage';
     const g = await guest('/api/play/adversary', { method: 'POST', body: { view } });

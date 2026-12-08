@@ -34,9 +34,12 @@ import {
   nextMemory,
   compactMemory,
   TRAPPABLE,
+  TRUTHS_FOR_BEST,
   observe as observeAction,
 } from './adversary.mjs';
 import { weaveRecord, personalEchoFor, SLOT_IDS } from './personal.mjs';
+
+export { TRUTHS_FOR_BEST };
 
 export const ACTIONS = {
   observe: {
@@ -119,7 +122,18 @@ export function hiddenUnlocked(run) {
   if (rules.length < 2) return false;
   if ((run.ruleCursor || 0) < 2) return false;
   if ((run.clue || 0) < RESOURCE_DEFAULTS.clueForBest) return false;
+  // v4：开了「它」的局，真相也得从它嘴里拿够
+  if (run.adversary && !truthsEnough(run)) return false;
   return run.status === 'playing';
+}
+
+/**
+ * v4：从「它」那里拿到的「真相」够不够最好结局。没开对手的局永远够（与 v3 一致）。
+ * 完全不理它就拿不到真相——所以想赢，你不得不听；又不能全听。
+ */
+export function truthsEnough(run) {
+  if (!run?.adversary) return true;
+  return (run.adversary.truths || 0) >= TRUTHS_FOR_BEST;
 }
 
 /** 抉择回合才给的两个方向性选项 */
@@ -654,6 +668,7 @@ export function applyChoice(run, actionId, opts = {}) {
     next.sanity = clamp(next.sanity + delta.sanity, 0, next.sanityMax);
     next.clue = clamp(next.clue + delta.clue, 0, next.clueMax);
     next.time = clamp(next.time + delta.time, 0, 99);
+    if (delta.stance) next.stance = (next.stance || 0) + delta.stance;
     next.bestClue = Math.max(next.bestClue, next.clue);
     next.log.push(...logs);
   }
@@ -824,6 +839,9 @@ function finish(run, reason) {
 
   // 一路冒进（stance <= -2）拿不到最好结局：线索再多也是撞大运
   if (kind === 'best' && stance <= -2) kind = 'normal';
+  // v4：没从「它」嘴里拿够真相，线索再多也只是勉强离开
+  const truthShort = kind === 'best' && !truthsEnough(run);
+  if (truthShort) kind = 'normal';
 
   // 结局落点：最好结局固定走第一个；"勉强离开"这一档才由抉择方向决定，
   // 谨慎走第一个、冒进走最后一个 —— 这是"选择真的影响结果"的落点
@@ -871,6 +889,9 @@ function finish(run, reason) {
         ? [{ kind: 'match', text: `你走到了「${matchedEnding.item.title}」——这一路的做法对上了它的条件：${matchedEnding.item.condition}` }]
         : []),
       ...(sideEffect ? [{ kind: 'cost', text: `代价 ${run.cost}：${sideEffect.text}` }] : []),
+      ...(truthShort
+        ? [{ kind: 'match', text: `线索够了，可你只从它嘴里拿到 ${run.adversary.truths || 0}/${TRUTHS_FOR_BEST} 条真相——最好的那条路，只有它知道。` }]
+        : []),
     ];
   // v4：结局揭示——它这一局到底做了什么、骗了你什么
   const reveal = run.adversary ? buildReveal(run.adversary) : null;

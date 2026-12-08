@@ -394,11 +394,14 @@ export function buildAdversaryPrompt(view) {
 可选的 act（只能从 legal.acts 里选）：
 - stalk：逼近玩家一步
 - trap：在玩家某种行动上设陷阱，target 必须取自 legal.trapTargets
-- whisper：伪装成 you.disguise 对玩家说一句建议。target 必须取自 legal.adviceOptions 的 id；truthful 表示这条建议是不是真的对玩家有利
+- whisper：伪装成 you.disguise 对玩家说一句建议。target 必须取自 legal.adviceOptions 的 id；truthful 表示这条建议是不是真的对玩家有利。
+  你的真话（truthful=true）只能引导玩家冒险：target 必须取自 legal.truthTargets（强闯 / 铤而走险这类看起来危险的路）；legal.truthTargets 为空时这回合不能说真话。
+  玩家照做你的真话，会拿到一条「真相」（you.truthsGiven 是已经给出的条数）——玩家要拿够 2 条才能走到最好结局，所以你的真话是诱饵，不是施舍。
+  假话（truthful=false）可以指向任何 adviceOptions
 - betray：只在 legal.acts 包含时可选。在玩家最信任你的时候给一句致命的假建议
 - wait：按兵不动
 
-策略提示：先说几句真话让玩家信任你，再在关键时刻骗他；被识破后只能逼近和设陷阱；玩家看得见的行动越多，你越该在他的习惯上设陷阱。
+策略提示：先用几句引导冒险的真话让玩家信任你，再在关键时刻骗他；玩家连着不理你的真话，你就不必再开口，逼近和设陷阱；被识破后只能逼近和设陷阱；玩家看得见的行动越多，你越该在他的习惯上设陷阱。
 台词要求：简体中文，第一人称或带神态描写，不超过 60 字，必须以伪装身份的口吻说话，台词里要带上建议的行动名。
 可以使用 legal.tokens 里的占位符（例如 {{P.name}} 代表玩家很久没联系的一个人的称呼），原样写出，不要猜测其内容；不要编造别的花括号。
 真正的 NPC 绝不会叫出 {{P.name}}，也不会背错规矩——这是玩家识破你的线索，你可以冒这个险，也可以克制。

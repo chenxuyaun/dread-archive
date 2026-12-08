@@ -91,8 +91,10 @@ export function mockAdversaryIntent(view) {
   if (acts.includes('betray') && bad) {
     return { act: 'betray', target: bad, truthful: false, line: `${who}把手搭在你肩上，像老朋友那样：「${named ? '{{P.name}}让我来接你。' : ''}别想了，${label(bad)}。」`, why: '它已经信我了' };
   }
-  if (turn <= 2 && advice.includes('observe') && acts.includes('whisper')) {
-    return { act: 'whisper', target: 'observe', truthful: true, line: `${who}用指节敲了敲墙：「这面墙是空的。先${label('observe')}。」`, why: '用真话换信任' };
+  // 它的真话只引导冒险（legal.truthTargets），和本地启发式同一条规则
+  const risky = (view?.legal?.truthTargets || []).find((x) => advice.includes(x));
+  if (turn <= 2 && risky && acts.includes('whisper')) {
+    return { act: 'whisper', target: risky, truthful: true, line: `${who}用指节敲了敲墙：「这面墙是空的。${label(risky)}，别等。」`, why: '用真话换信任' };
   }
   if (turn % 3 === 0 && acts.includes('stalk')) return { act: 'stalk', why: '它没看见我' };
   if (acts.includes('whisper') && bad) {

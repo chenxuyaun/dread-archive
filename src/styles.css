@@ -2630,6 +2630,8 @@ mark.known { background: none; color: #f0b4a8; text-decoration: underline wavy r
 .adv-hud-dist { margin: 2px 0 0; color: #8f8380; font: 11.5px var(--mono); }
 .adv-hud-dist b { color: #e0a49b; font-weight: 500; }
 .adv-hud-mode { color: #6f6563; }
+.adv-hud-truths b { color: #d9cbc5; }
+.adv-hud-warn { margin: 4px 0 0; color: #e0a49b; font: 12.5px/1.5 var(--serif); }
 
 .play-voice { padding: 14px 16px; border: 1px solid rgba(160,120,90,.45); background: linear-gradient(150deg, rgba(30,24,20,.96), rgba(14,12,12,.96)); }
 .play-voice-who { margin: 0 0 6px; color: #b99c7a; font: 11px var(--mono); letter-spacing: .12em; }
@@ -2694,7 +2696,7 @@ mark.known { background: none; color: #f0b4a8; text-decoration: underline wavy r
   40% { transform: translateX(3px) skewX(-6deg); }
   60% { transform: translateX(-2px); clip-path: inset(10% 0 40% 0); }
   80% { transform: translateX(1px); clip-path: inset(0 0 0 0); }
-  100% { opacity: 1; transform: none; }
+  100% { opacity: 1; transform: none; clip-path: inset(0 0 0 0); }
 }
 @media (prefers-reduced-motion: reduce) {
   .adv-overlay, .adv-overlay-name s, .adv-overlay-name span, .reveal-row, .play-echo, .adv-hud-mark, .play-thinking { animation: none !important; }

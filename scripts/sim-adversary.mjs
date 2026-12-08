@@ -1,13 +1,14 @@
 /**
  * sim-adversary.mjs —— 「它」的数值平衡模拟（开发用，不进 CI）。
  *
- *   node scripts/sim-adversary.mjs
+ *   node scripts/sim-adversary.mjs [每种打法局数=400]
  *
- * 用几种玩家策略各打几百局，看结局分布：
- *   naive    有声音就照做
- *   skeptic  从不理声音，按稳妥打法走
- *   smart    叫得出「那个人」的声音就识破，其余照做
- *   plain    不开对手（v3 基准）
+ * 用几种玩家策略各打几百局，看结局分布（微恐 / 惊悚两档，填 / 不填问卷两种）：
+ *   naive     全听它的：有声音就照做
+ *   skeptic   完全不理：从不理声音，按稳妥打法走
+ *   lookback  完全不理，但每次它贴到身后都回头（观察）——应当永远不输，也永远拿不到最好结局
+ *   smart     抓破绽、甄别真假：带破绽的话不理（真相拿够后直接识破），没破绽的照做
+ *   plain     不开对手（v3 基准）
  */
 import { createRun, applyChoice, choicesFor } from '../src/play-engine.mjs';
 
@@ -39,22 +40,38 @@ function plan(run) {
   return run.turn % 3 === 1 ? 'observe' : 'follow';
 }
 
+const tellOf = (run) => {
+  const v = run.adversary?.voice;
+  if (!v) return false;
+  if (/\{\{P\.name\}\}/.test(v.line)) return true;
+  const quoted = /『([^』]+)』/.exec(v.line);
+  return !!(quoted && !run.record.rules.some((r) => r.replace(/[。]$/, '') === quoted[1]));
+};
+
+/** 看穿了就别照它说的做：稳妥打法正好撞上它的建议时，换一个稳妥行动 */
+const avoid = (run, advice) => {
+  const p = plan(run);
+  if (p !== advice) return p;
+  return choicesFor(run).map((c) => c.id).find((id) => id !== advice && ['observe', 'follow', 'careful'].includes(id)) || p;
+};
+
 const policies = {
   naive: (run) => run.adversary?.voice?.advice || plan(run),
   skeptic: (run) => plan(run),
+  lookback: (run) => (run.adversary?.distance === 0 ? 'observe' : plan(run)),
   smart: (run) => {
     const v = run.adversary?.voice;
-    if (v && /\{\{P\.name\}\}/.test(v.line)) return 'expose';
-    const quoted = v && /『([^』]+)』/.exec(v.line);
-    if (quoted && !run.record.rules.some((r) => r.replace(/[。]$/, '') === quoted[1])) return 'expose';
-    if (v && v.from === 'npc') return v.advice;
-    return plan(run);
+    if (!v) return plan(run);
+    if (tellOf(run)) return (run.adversary.truths || 0) >= 2 ? 'expose' : avoid(run, v.advice);
+    return v.advice;
   },
   plain: (run) => plan(run),
 };
 
-const N = 400;
-for (const diff of ['微恐', '惊悚']) for (const slots of [[], ['name', 'floor', 'sound', 'road']]) {
+const N = Number(process.argv[2]) || 400;
+const DIFFS = (process.argv[3] || "微恐,惊悚").split(",");
+const table = {};
+for (const diff of DIFFS) for (const slots of [[], ['name', 'floor', 'sound', 'road']]) {
   console.log(`\n== ${diff} · slots: ${slots.join(',') || '(无)'} ==`);
   for (const [name, pick] of Object.entries(policies)) {
     const tally = { best: 0, normal: 0, bad: 0, lost: 0 };
@@ -74,6 +91,12 @@ for (const diff of ['微恐', '惊悚']) for (const slots of [[], ['name', 'floo
       if (run.reveal?.exposed) exposed += 1;
     }
     const pct = (n) => `${Math.round((n / N) * 100)}%`;
+    (table[name] ||= {})[`${diff}${slots.length ? '·问卷' : ''}`] = { best: pct(tally.best), lost: pct(tally.lost) };
     console.log(`${name.padEnd(8)} best ${pct(tally.best)}  normal ${pct(tally.normal)}  bad ${pct(tally.bad)}  lost ${pct(tally.lost)}  | 背叛 ${pct(betrayed)}  识破 ${pct(exposed)}`);
   }
+}
+
+console.log('\n== 汇总：最好结局 / 落败 ==');
+for (const [name, cols] of Object.entries(table)) {
+  console.log(`${name.padEnd(8)} ${Object.entries(cols).map(([k, v]) => `${k} ${v.best}/${v.lost}`).join('  ')}`);
 }
