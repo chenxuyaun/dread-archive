@@ -578,7 +578,7 @@ npm run test:multi-instance  # 两进程共用一个库（4 项）
 npm run test:browser         # 无头 Chrome 基础验收（130 项）
 npm run test:browser:auth    # 账号 + 配图的真实浏览器验收（87 项）
 npm run test:graceful        # 优雅关停（6 项，仅 Linux）
-npm run test:security        # v3.1 安全修复回归（31 项）
+npm run test:security        # v3.1 安全修复与静态缓存回归（37 项）
 npm run test:all             # 全部（含浏览器套件；先构建再逐个跑，最后汇总）
 npm run test:ci              # 除浏览器外的全部套件（CI 跑这个）
 ```
