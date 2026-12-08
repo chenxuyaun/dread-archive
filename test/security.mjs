@@ -230,6 +230,31 @@ try {
     }
   }
 
+  console.log('== 静态资源缓存 ==');
+  {
+    const index = await fetch(`${BASE}/`);
+    const html = await index.text();
+    check('HTML 不缓存', index.headers.get('cache-control') === 'no-store', index.headers.get('cache-control'));
+    const appSrc = html.match(/src="(\/app\.js\?v=[^"]+)"/)?.[1];
+    if (appSrc) {
+      const js = await fetch(`${BASE}${appSrc}`);
+      const etag = js.headers.get('etag');
+      await js.arrayBuffer();
+      check('带哈希的资源长期缓存', /immutable/.test(js.headers.get('cache-control') || ''), js.headers.get('cache-control'));
+      check('有 ETag', Boolean(etag));
+      const again = await fetch(`${BASE}${appSrc}`, { headers: { 'If-None-Match': etag } });
+      check('ETag 命中返回 304', again.status === 304, String(again.status));
+      const stale = await fetch(`${BASE}${appSrc}`, { headers: { 'If-None-Match': 'W/"0-0"' } });
+      check('ETag 不符返回 200', stale.status === 200, String(stale.status));
+      await stale.arrayBuffer();
+      const bare = await fetch(`${BASE}/app.js`);
+      await bare.arrayBuffer();
+      check('不带哈希的资源每次协商', bare.headers.get('cache-control') === 'no-cache', bare.headers.get('cache-control'));
+    } else {
+      check('dist/index.html 引用了带哈希的 app.js', false, html.slice(0, 200));
+    }
+  }
+
   console.log('== /api/stats 口令 ==');
   {
     const wrong = await fetch(`${BASE}/api/stats`, { headers: { 'x-stats-token': 'correct-horse-batterx' } });
