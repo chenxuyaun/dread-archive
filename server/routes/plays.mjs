@@ -20,10 +20,12 @@ import {
   seriesOverview,
 } from '../db.mjs';
 import { clip } from '../input.mjs';
+import { ACTIONS } from '../../src/play-engine.mjs';
 import { readJsonBody, rejectCrossOrigin, sendJson } from '../lib/http.mjs';
 
-// 必须和 src/play-engine.mjs 的 ACTIONS 对齐：漏一个，那一局就记不上（静默 400）
-export const PLAY_ACTIONS = new Set(['observe', 'follow', 'force', 'careful', 'bold']);
+// 直接取引擎的行动表：之前手抄的白名单漏了 useItem / investigate，
+// 用过道具或追查真相的对局一律 400，前端还不提示
+export const PLAY_ACTIONS = new Set(Object.keys(ACTIONS));
 export const PLAY_ENDINGS = new Set(['best', 'normal', 'bad', 'lost']);
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 

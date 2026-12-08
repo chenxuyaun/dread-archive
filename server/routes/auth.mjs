@@ -11,7 +11,6 @@ import {
   findUserByLinuxdoSub,
   createUser,
   touchLogin,
-  bindLinuxdo,
   saveOauthState,
   takeOauthState,
   adoptGuestData,
@@ -35,7 +34,7 @@ import {
 } from '../auth.mjs';
 import { buildAuthorizeUrl, exchangeCode, fetchUserinfo, normalizeProfile, base64url } from '../oauth.mjs';
 import { clientIp, maskIp, readJsonBody, redirect, rejectCrossOrigin, sendJson, errorText } from '../lib/http.mjs';
-import { recoveryLimiter } from '../lib/quota.mjs';
+import { recoveryLimiter, authLimiter } from '../lib/quota.mjs';
 
 export function handleAuthConfig(req, res) {
   sendJson(res, 200, {
@@ -82,8 +81,31 @@ function publicUser(user) {
   };
 }
 
+/**
+ * linux.do 用户名可能含本地不允许的字符、过长、以 guest_ 开头，或已被占用。
+ * 规整成合法用户名后逐个尝试后缀，保证唯一。
+ */
+export function pickOauthUsername(profile) {
+  const sub = String(profile.sub || '');
+  let base = String(profile.username || '')
+    .replace(/[^A-Za-z0-9_\u4e00-\u9fa5-]/g, '')
+    .slice(0, 16);
+  if (base.length < 3 || /^guest_/i.test(base)) base = `linuxdo_${sub.replace(/[^A-Za-z0-9]/g, '').slice(0, 8) || 'user'}`;
+  if (!findUserByUsername(base)) return base;
+  for (let i = 0; i < 50; i += 1) {
+    const suffix = i === 0 ? sub.replace(/[^A-Za-z0-9]/g, '').slice(0, 4) : randomBytes(3).toString('hex');
+    const candidate = `${base.slice(0, 24 - suffix.length - 1)}_${suffix}`;
+    if (!findUserByUsername(candidate)) return candidate;
+  }
+  return `linuxdo_${randomBytes(6).toString('hex')}`;
+}
+
 export async function handleRegister(req, res) {
   if (rejectCrossOrigin(req, res)) return;
+  if (!authLimiter.allow(clientIp(req))) {
+    sendJson(res, 429, { ok: false, kind: 'ratelimit', message: '尝试次数太多，请 15 分钟后再试' });
+    return;
+  }
   const body = await readJsonBody(req, res);
   if (body === undefined) return;
 
@@ -100,6 +122,10 @@ export async function handleRegister(req, res) {
 
 export async function handleLogin(req, res) {
   if (rejectCrossOrigin(req, res)) return;
+  if (!authLimiter.allow(clientIp(req))) {
+    sendJson(res, 429, { ok: false, kind: 'ratelimit', message: '尝试次数太多，请 15 分钟后再试' });
+    return;
+  }
   const body = await readJsonBody(req, res);
   if (body === undefined) return;
 
@@ -122,6 +148,8 @@ function sha256Hex(value) {
 }
 
 export function handleLogout(req, res) {
+  // 跨站页面不能把用户登出（登出 CSRF）
+  if (rejectCrossOrigin(req, res)) return;
   destroySession(req);
   sendJson(res, 200, { ok: true }, { 'Set-Cookie': clearCookie() });
 }
@@ -265,17 +293,13 @@ export async function handleLinuxdoCallback(req, res, query) {
     const info = await fetchUserinfo({ config: OAUTH, accessToken: tokens.access_token });
     const profile = normalizeProfile(info);
 
-    // 三种情况：已绑定的直接登录；邮箱撞上已有本地账号就绑定；否则新建
+    // 已绑定的直接登录，否则新建。
+    // 不按邮箱自动绑定已有本地账号：本地注册的邮箱没有验证过，谁都能先用别人的邮箱
+    // 注册一个号，等对方用 linux.do 登录时把身份"接"过来。（原代码拿邮箱去查用户名，
+    // 实际上从未生效。）需要合并的用户可以登录后在账号页绑定。
     let user = findUserByLinuxdoSub(profile.sub);
-    if (!user && profile.email) {
-      const byEmail = findUserByUsername(profile.email) || null;
-      if (byEmail && !byEmail.linuxdo_sub) {
-        user = bindLinuxdo(byEmail.id, { sub: profile.sub, avatarUrl: profile.avatarUrl, displayName: profile.displayName });
-      }
-    }
     if (!user) {
-      let username = profile.username || `linuxdo_${profile.sub.slice(0, 8)}`;
-      if (findUserByUsername(username)) username = `${username}_${profile.sub.slice(0, 4)}`;
+      const username = pickOauthUsername(profile);
       user = createUser({
         username,
         email: null, // 不用 linux.do 邮箱占用本地唯一键，避免和已注册邮箱冲突

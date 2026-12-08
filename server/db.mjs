@@ -1379,7 +1379,14 @@ export function deleteUserAccount(userId) {
 export function purgeGuestAccounts(beforeIso) {
   const d = getDb();
   const rows = d
-    .prepare("SELECT id, username FROM users WHERE username LIKE 'guest\\_%' ESCAPE '\\' AND created_at < ?")
+    // 游客账号一定没有密码也没绑 linux.do；多加这两个条件，即使历史上有人注册了
+    // guest_ 开头的真实账号，也不会被当成游客连数据一起删掉
+    .prepare(
+      `SELECT id, username FROM users
+        WHERE username LIKE 'guest\\_%' ESCAPE '\\'
+          AND password_hash IS NULL AND linuxdo_sub IS NULL
+          AND created_at < ?`
+    )
     .all(beforeIso);
   const files = [];
   for (const row of rows) {
@@ -1450,10 +1457,15 @@ export function getWorldState(userId, scopeKey) {
   }
 }
 
+export const WORLD_STATE_MAX_CHARS = 16_000;
+
 export function saveWorldState(userId, scopeKey, state) {
   if (!userId || !scopeKey || !state || typeof state !== 'object') return false;
   const now = new Date().toISOString();
-  const payload = JSON.stringify(state).slice(0, 16_000);
+  // 之前直接 slice 截断：超长时存进去的是半截 JSON，读出来变成 null，状态静默丢失。
+  // 现在超长就拒绝，由调用方告诉客户端。
+  const payload = JSON.stringify(state);
+  if (payload.length > WORLD_STATE_MAX_CHARS) return false;
   getDb()
     .prepare(
       `INSERT INTO world_states (user_id, scope_key, state_json, updated_at)

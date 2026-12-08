@@ -2,7 +2,8 @@
  * routes/share.mjs —— 分享链接：创建 / 撤销 / 公开只读 / 公开取图 / 带 og 标签的短链页。
  */
 
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { CONTENT_SECURITY_POLICY } from './static.mjs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -147,6 +148,7 @@ export async function handleShortLink(req, res, pathname) {
     return;
   }
   const title = `${shared.record.title || '副本'} · 歧路档案`;
+  const inlineScript = `history.replaceState(null,'','/?share=${token}');`;
   const intro = String(shared.record.intro || '').slice(0, 110);
   const scene = findImage(shared.caseKey, 'scene');
   const imageUrl = scene && scene.status === 'ready' ? `${PUBLIC_ORIGIN}/api/shared/${token}/art/scene` : `${PUBLIC_ORIGIN}/assets/covers/clocktower.webp`;
@@ -157,12 +159,17 @@ export async function handleShortLink(req, res, pathname) {
     .replace(/<meta property="og:description" content="[^"]*"/, `<meta property="og:description" content="${escapeHtml(intro)}"`)
     .replace(/<meta property="og:image" content="[^"]*"/, `<meta property="og:image" content="${escapeHtml(imageUrl)}"`)
     // 前端启动时仍然按 ?share= 走只读视图
-    .replace('<head>', `<head>\n    <script>history.replaceState(null,'','/?share=${token}');</script>`);
+    .replace('<head>', `<head>\n    <script>${inlineScript}</script>`);
 
+  // 和静态页一样的安全头；内联脚本按内容哈希放行（之前这一页没有 CSP，也能被 iframe 嵌入）
+  const scriptHash = createHash('sha256').update(inlineScript).digest('base64');
   res.writeHead(200, {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'same-origin',
+    'X-Frame-Options': 'DENY',
+    'Content-Security-Policy': CONTENT_SECURITY_POLICY.replace("script-src 'self'", `script-src 'self' 'sha256-${scriptHash}'`),
   });
   res.end(html);
 }

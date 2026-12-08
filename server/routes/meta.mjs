@@ -2,6 +2,8 @@
  * routes/meta.mjs —— 元数据、健康检查、运维统计。
  */
 
+import { createHash, timingSafeEqual } from 'node:crypto';
+
 import {
   difficultyBrief,
   dimensionBrief,
@@ -51,12 +53,19 @@ export function handleHealth(req, res) {
   });
 }
 
+/** 定长时间比较，避免按响应时间逐字节猜 token */
+function safeEqual(a, b) {
+  const ha = createHash('sha256').update(a).digest();
+  const hb = createHash('sha256').update(b).digest();
+  return timingSafeEqual(ha, hb);
+}
+
 /** 一个需要鉴权的运维接口：只给看数字，不给看用户数据 */
 export function handleStats(req, res) {
   // 没配 token 就只在回环地址上开放，避免公网裸奔
   if (STATS_TOKEN) {
-    const provided = req.headers['x-stats-token'] || '';
-    if (provided !== STATS_TOKEN) {
+    const provided = String(req.headers['x-stats-token'] || '');
+    if (!safeEqual(provided, STATS_TOKEN)) {
       sendJson(res, 403, { ok: false, kind: 'forbidden' });
       return;
     }

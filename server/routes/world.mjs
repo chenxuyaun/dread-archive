@@ -2,13 +2,13 @@
  * routes/world.mjs —— V3.0 跨周目动态世界记忆 & NPC 实时交涉。
  */
 
-import { CFG } from '../config.mjs';
+import { CFG, RECORD_BODY_BYTES } from '../config.mjs';
 import { getWorldState, saveWorldState, resetWorldState } from '../db.mjs';
 import { buildNpcInteractPrompt } from '../prompt.mjs';
 import { extractJson } from '../validate.mjs';
 import { clientIp, readJsonBody, rejectCrossOrigin, sendJson } from '../lib/http.mjs';
 import { callUpstream } from '../lib/upstream.mjs';
-import { rateAllow } from '../lib/quota.mjs';
+import { rateAllow, assistTake } from '../lib/quota.mjs';
 
 /** scope 键：去空白，最长 80 字 */
 const scopeKey = (value) => String(value || '').trim().slice(0, 80);
@@ -33,7 +33,10 @@ export async function handleWorldState(req, res, user, query) {
       sendJson(res, 400, { ok: false, kind: 'badinput' });
       return;
     }
-    saveWorldState(user.id, scope, body.state);
+    if (!saveWorldState(user.id, scope, body.state)) {
+      sendJson(res, 413, { ok: false, kind: 'too-large', message: '世界状态过大' });
+      return;
+    }
     sendJson(res, 200, { ok: true });
     return;
   }
@@ -79,7 +82,8 @@ const asObject = (v) => (v && typeof v === 'object' ? v : null);
 
 export async function handleNpcInteract(req, res, user) {
   if (rejectCrossOrigin(req, res)) return;
-  const body = await readJsonBody(req, res);
+  // 请求里带整份副本，16KB 不够
+  const body = await readJsonBody(req, res, { maxBytes: RECORD_BODY_BYTES });
   if (body === undefined) return;
 
   const record = asObject(body?.record);
@@ -102,6 +106,10 @@ export async function handleNpcInteract(req, res, user) {
   const ip = clientIp(req);
   if (!rateAllow(ip)) {
     sendJson(res, 429, { ok: false, kind: 'ratelimit', message: '交涉太频繁，请稍后再试' });
+    return;
+  }
+  if (!assistTake()) {
+    fallback();
     return;
   }
 

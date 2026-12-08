@@ -3,7 +3,7 @@
  * 所有读写都带 user_id：别人的副本一律 404。
  */
 
-import { CFG } from '../config.mjs';
+import { CFG, RECORD_BODY_BYTES } from '../config.mjs';
 import {
   uuid,
   listCases,
@@ -30,7 +30,7 @@ import { inputFromRecord, keepIdentity } from '../input.mjs';
 import { clientIp, readJsonBody, rejectCrossOrigin, sendJson } from '../lib/http.mjs';
 import { removeImageFiles } from '../lib/files.mjs';
 import { callUpstream } from '../lib/upstream.mjs';
-import { rateAllow } from '../lib/quota.mjs';
+import { rateAllow, assistTake } from '../lib/quota.mjs';
 
 export function handleCasesList(req, res, user, isGuest = false) {
   const items = listCases(user.id, 60);
@@ -39,7 +39,7 @@ export function handleCasesList(req, res, user, isGuest = false) {
 
 export async function handleCasesCreate(req, res, user, isGuest = false) {
   if (rejectCrossOrigin(req, res)) return;
-  const body = await readJsonBody(req, res);
+  const body = await readJsonBody(req, res, { maxBytes: RECORD_BODY_BYTES });
   if (body === undefined) return;
   const record = body?.record;
   if (!record || typeof record !== 'object' || !record.title) {
@@ -92,7 +92,7 @@ function pickFields(source, fields) {
 
 export async function handleCaseUpdate(req, res, user, caseKey) {
   if (rejectCrossOrigin(req, res)) return;
-  const body = await readJsonBody(req, res);
+  const body = await readJsonBody(req, res, { maxBytes: RECORD_BODY_BYTES });
   if (body === undefined) return;
 
   const existing = findCaseForUser(caseKey, user.id);
@@ -173,6 +173,10 @@ export async function handleCaseRegenerateSection(req, res, user, caseKey) {
     sendJson(res, 429, { ok: false, kind: 'ratelimit', message: '请求太频繁，请稍后再试' });
     return;
   }
+  if (!assistTake()) {
+    sendJson(res, 429, { ok: false, kind: 'quota', message: '今日模型额度已用完，明天再来' });
+    return;
+  }
 
   const { system, user: userPrompt } = buildSectionRegeneratePrompt(existing, section, instruction);
   const up = await callUpstream(system, userPrompt);
@@ -244,7 +248,7 @@ function shortList(value, max, len) {
 
 export async function handleCaseAiReview(req, res, user, caseKey) {
   if (rejectCrossOrigin(req, res)) return;
-  const body = await readJsonBody(req, res);
+  const body = await readJsonBody(req, res, { maxBytes: RECORD_BODY_BYTES });
   if (body === undefined) return;
 
   let record = null;
@@ -267,6 +271,10 @@ export async function handleCaseAiReview(req, res, user, caseKey) {
   const ip = clientIp(req);
   if (!rateAllow(ip)) {
     sendJson(res, 429, { ok: false, kind: 'ratelimit', message: '审查请求太频繁，请稍后再试' });
+    return;
+  }
+  if (!assistTake()) {
+    deterministicReview(res, audit, '今日模型额度已用完，已返回本地确定性审查报告。');
     return;
   }
 

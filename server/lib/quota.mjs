@@ -7,7 +7,7 @@
  *   - 分享页公开读 / 恢复码：各自独立的每 IP 每小时桶
  */
 
-import { CFG, IMAGE_LIMITS } from '../config.mjs';
+import { CFG, IMAGE_LIMITS, ASSIST_DAILY_CAP, AUTH_RATE_PER_IP } from '../config.mjs';
 import { beijingDayKey } from '../daykey.mjs';
 import { readDailyUsage, takeDailyUsage } from '../db.mjs';
 import { SlidingWindowLimiter } from './rate-limit.mjs';
@@ -31,6 +31,25 @@ export const shareLimiter = new SlidingWindowLimiter({ limit: SHARE_RATE_PER_HOU
  */
 export const RECOVERY_RATE_PER_HOUR = 20;
 export const recoveryLimiter = new SlidingWindowLimiter({ limit: RECOVERY_RATE_PER_HOUR });
+
+/**
+ * 登录 / 注册每 IP 每 15 分钟的尝试次数。
+ * 之前完全不限，密码可以无限次撞；scrypt 的成本也可以被拿来拖垮 CPU。
+ */
+export const authLimiter = new SlidingWindowLimiter({ limit: AUTH_RATE_PER_IP, windowMs: 15 * 60 * 1000 });
+
+/**
+ * 局部重生成 / AI 审查 / NPC 交涉的站级每日额度（落库）。
+ * 它们同样消耗模型调用，之前只受每 IP 每小时限制，可以绕开 DAILY_CAP 无限刷。
+ */
+export function assistTake() {
+  return takeDailyUsage({
+    day: beijingDayKey(),
+    scope: 'assist',
+    actor: USAGE_ACTOR,
+    limit: ASSIST_DAILY_CAP,
+  }).ok;
+}
 
 /** @param {string} ip */
 export const rateAllow = (ip) => generateLimiter.allow(ip);
