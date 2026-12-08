@@ -358,7 +358,8 @@ export function heuristicIntent(run, { advice, labelOf }) {
     const target = worstAdvice(advice, adv.goal, run);
     const pool = named && run.turn >= 4 ? WHISPER_LIE_NAMED : WHISPER_LIE;
     const tpl = pool[Math.floor(r() * pool.length)];
-    const rules = Array.isArray(run.record?.rules) ? run.record.rules : [];
+    // 只背错「副本自己的」规矩；织进来的个人化规矩不拿来改（改出来不像话）
+    const rules = (Array.isArray(run.record?.rules) ? run.record.rules : []).filter((x) => !String(x).includes('{{'));
     const fake = fakeRule(rules.length ? rules[Math.floor(r() * rules.length)] : '');
     return { act: 'whisper', target, line: tpl(speaker, labelOf(target), fake), truthful: false, why: '半真半假' };
   }
