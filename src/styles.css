@@ -1899,6 +1899,10 @@ body[data-share-mode="true"] .preview-panel {
     backdrop-filter: blur(4px);
   }
   .form-actions .button-primary { width: 100%; }
+  /* 吸底只在没有「滚动容器」祖先时才相对视口生效。.builder-panel 的 overflow:hidden
+     会让它变成滚动容器，sticky 就被困在面板里，首屏看不到生成按钮。
+     clip 同样裁掉溢出的装饰，但不建滚动容器；不支持 clip 的旧浏览器退回 visible。 */
+  .builder-panel { overflow: visible; overflow: clip; }
 }
 
 /* 今日副本的按钮不该吃全局 .button-primary 的 100% 宽度 */

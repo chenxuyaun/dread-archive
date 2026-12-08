@@ -816,6 +816,19 @@ console.log('== 战绩册（未登录但留有游客记录）==');
   check('未登录也能进战绩册', state.kind === 'rows' || state.kind === 'empty', JSON.stringify(state));
   check('有记录就展示通关率', state.kind !== 'rows' || state.hasRate === true, JSON.stringify(state));
 
+  // 停在战绩册上不能一直拉接口：以前「渲染 → 拉汇总 → 重绘 → 再拉」无限循环，每秒几百个请求
+  const polls = await evaluate(`(async () => {
+    // 默认缓冲只有 250 条，满了就不再记，旧代码会被误判为「没再拉」
+    performance.setResourceTimingBufferSize(100000);
+    performance.clearResourceTimings();
+    const entries = () => performance.getEntriesByType('resource').filter((e) => e.name.includes('/api/plays/summary')).length;
+    await new Promise((r) => setTimeout(r, 300));
+    const before = entries();
+    await new Promise((r) => setTimeout(r, 2000));
+    return entries() - before;
+  })()`);
+  check('停在战绩册 2 秒内不重复拉汇总', polls <= 1, `${polls} 次`);
+
   await evaluate(`document.querySelector('[data-nav="workbench"]').click()`);
   await sleep(500);
 }
