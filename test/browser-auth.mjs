@@ -23,10 +23,16 @@ const DEBUG_PORT = 9555;
 const DATA_DIR = mkdtempSync(join(tmpdir(), 'dread-bauth-'));
 
 const CHROME_CANDIDATES = [
+  // 显式指定优先（CI / Linux / macOS）
+  process.env.CHROME_PATH,
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
   `${process.env.LOCALAPPDATA}/Google/Chrome/Application/chrome.exe`,
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
 ];
 const chromePath = CHROME_CANDIDATES.find((p) => p && existsSync(p));
 if (!chromePath) {
@@ -110,6 +116,8 @@ const chromeProc = spawn(
   [
     '--headless=new',
     '--disable-gpu',
+    // Linux 容器 / CI 里常以 root 运行，Chrome 沙箱起不来
+    ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
     '--no-first-run',
     '--no-default-browser-check',
     `--remote-debugging-port=${DEBUG_PORT}`,
