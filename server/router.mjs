@@ -9,7 +9,7 @@
  */
 
 import { resolveActor } from './auth.mjs';
-import { sendJson, fail, errorText } from './lib/http.mjs';
+import { sendJson, fail, errorText, safeDecode, rejectCrossOrigin } from './lib/http.mjs';
 import { handleGenerate, handleGenerateStream } from './routes/generate.mjs';
 import { handleMeta, handleHealth, handleStats } from './routes/meta.mjs';
 import {
@@ -57,16 +57,19 @@ function requireActor(req, res) {
   return actor;
 }
 
-/** /api/cases/<key>/<suffix> → key（已解码）；不匹配返回 null */
+/**
+ * /api/cases/<key>/<suffix> → key（已解码）；不匹配返回 null。
+ * 编码非法时返回 ''：调用方按"找不到"处理（之前 decodeURIComponent 直接抛，回 500）。
+ */
 function caseKeyWithSuffix(pathname, suffix) {
   if (!pathname.startsWith('/api/cases/') || !pathname.endsWith(suffix)) return null;
-  return decodeURIComponent(pathname.slice('/api/cases/'.length, -suffix.length));
+  return safeDecode(pathname.slice('/api/cases/'.length, -suffix.length)) ?? '';
 }
 
 /** 只匹配 /api/cases/<key> 这一层，避免吃掉更深的子路径 */
 function bareCaseKey(pathname) {
   if (!pathname.startsWith('/api/cases/') || pathname.split('/').filter(Boolean).length !== 3) return null;
-  return decodeURIComponent(pathname.slice('/api/cases/'.length));
+  return safeDecode(pathname.slice('/api/cases/'.length)) ?? '';
 }
 
 export async function route(req, res) {
@@ -182,6 +185,8 @@ export async function route(req, res) {
       const actor = requireActor(req, res);
       if (!actor) return;
       if (method === 'PATCH') return handleCaseUpdate(req, res, actor.user, caseKey);
+      // 删除也是改状态的操作，和其它写接口一样核对 Origin
+      if (rejectCrossOrigin(req, res)) return;
       return handleCaseDelete(req, res, actor.user, caseKey);
     }
   }
@@ -230,13 +235,13 @@ export async function route(req, res) {
   }
   if (pathname.startsWith('/api/shared/')) {
     const rest = pathname.slice('/api/shared/'.length).split('/');
-    const token = decodeURIComponent(rest[0] || '');
+    const token = safeDecode(rest[0] || '');
     if (!token) {
       sendJson(res, 404, { ok: false, kind: 'not-found' });
       return;
     }
     // /api/shared/<token>/art/<target>
-    if (rest.length === 3 && rest[1] === 'art') return handleSharedArt(req, res, token, decodeURIComponent(rest[2] || ''));
+    if (rest.length === 3 && rest[1] === 'art') return handleSharedArt(req, res, token, safeDecode(rest[2] || '') || '');
     if (rest.length === 1) return handleSharedView(req, res, token);
     sendJson(res, 404, { ok: false, kind: 'not-found' });
     return;

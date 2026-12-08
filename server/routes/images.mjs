@@ -6,7 +6,7 @@ import { IMAGE, IMAGE_DIR } from '../config.mjs';
 import { findCaseForUser, upsertImage, listImages, findImage, listPendingImages } from '../db.mjs';
 import { buildImagePrompt, planImages, generateImage, saveImage } from '../imagery.mjs';
 import { resolveActor } from '../auth.mjs';
-import { clientIp, readJsonBody, rejectCrossOrigin, sendJson, errorText } from '../lib/http.mjs';
+import { clientIp, readJsonBody, rejectCrossOrigin, sendJson, errorText, safeDecode } from '../lib/http.mjs';
 import { sendImage } from '../lib/files.mjs';
 import { imageQuotaTake } from '../lib/quota.mjs';
 import { METRICS, noteDuration } from '../lib/metrics.mjs';
@@ -321,8 +321,8 @@ export async function serveMedia(req, res, pathname) {
     return;
   }
   const rest = pathname.slice('/media/'.length).split('/');
-  const caseKey = decodeURIComponent(rest[0] || '');
-  const target = decodeURIComponent(rest[1] || '');
+  const caseKey = safeDecode(rest[0] || '');
+  const target = safeDecode(rest[1] || '');
   if (!caseKey || !target || rest.length > 2) {
     sendJson(res, 400, { ok: false, kind: 'badpath' });
     return;

@@ -6,7 +6,7 @@
  * 路由模块不再各自拼响应头。
  */
 
-import { MAX_BODY_BYTES } from '../config.mjs';
+import { MAX_BODY_BYTES, TRUST_PROXY_HOPS } from '../config.mjs';
 
 /** @typedef {import('node:http').IncomingMessage} Req */
 /** @typedef {import('node:http').ServerResponse} Res */
@@ -86,14 +86,26 @@ export function rejectCrossOrigin(req, res) {
   return true;
 }
 
-/** @param {Req} req */
-export function clientIp(req) {
+/**
+ * 客户端 IP，用于限流与日志。
+ *
+ * X-Forwarded-For 形如 "客户端自填, …, 代理1看到的, 代理2看到的"，只有最右边
+ * TRUST_PROXY 项是我们自己的代理写进去的，可信；最左边那项谁都能伪造。
+ * @param {Req} req
+ * @param {number} [hops]
+ */
+export function clientIp(req, hops = TRUST_PROXY_HOPS) {
+  const socketIp = req.socket?.remoteAddress || 'unknown';
+  if (hops <= 0) return socketIp;
   const xff = req.headers['x-forwarded-for'];
-  if (typeof xff === 'string' && xff.trim()) {
-    const first = xff.split(',')[0].trim();
-    if (first) return first;
-  }
-  return req.socket?.remoteAddress || 'unknown';
+  const raw = Array.isArray(xff) ? xff.join(',') : xff;
+  if (typeof raw !== 'string' || !raw.trim()) return socketIp;
+  const chain = raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!chain.length) return socketIp;
+  return chain[Math.max(0, chain.length - hops)];
 }
 
 /**
@@ -106,6 +118,18 @@ export function isLoopback(req) {
   if (req.headers['x-forwarded-for']) return false;
   const addr = req.socket?.remoteAddress || '';
   return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
+/**
+ * 路径参数解码；非法的百分号编码返回 null（调用方回 400，而不是抛成 500）。
+ * @param {string} value
+ */
+export function safeDecode(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
 }
 
 /** 日志里只记 IP 前缀 @param {unknown} ip */
@@ -137,7 +161,9 @@ export function readBody(req, maxBytes = MAX_BODY_BYTES) {
     req.on('data', (chunk) => {
       if (settled) return;
       size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
+      // 之前这里写死了 MAX_BODY_BYTES，调用方传的 maxBytes 被忽略：
+      // 导入上百 KB 的导出文件永远 413
+      if (size > maxBytes) {
         req.destroy();
         fail(Object.assign(new Error('too large'), { tooLarge: true }));
         return;
