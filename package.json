@@ -34,6 +34,7 @@
     "test:concurrency": "node test/concurrency.mjs",
     "test:multi-instance": "node test/multi-instance.mjs",
     "test:v25": "node test/v25.mjs",
-    "test:v30": "node test/v30.mjs"
+    "test:v30": "node test/v30.mjs",
+    "test:security": "node test/security.mjs"
   }
 }

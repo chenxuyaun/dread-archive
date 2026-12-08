@@ -40,6 +40,7 @@ export const CORE_SUITES = [
   'graceful',
   'v25',
   'v30',
+  'security',
 ];
 
 /** 需要本机 Chrome / Chromium（可用 CHROME_PATH 指定） */
