@@ -52,6 +52,26 @@ console.log('== clientIp 不信任客户端自填的 X-Forwarded-For ==');
   check('没有 XFF 用对端地址', clientIp(req(undefined), 1) === '10.0.0.9');
 }
 
+console.log('== 多个进程同时打开新库不崩 ==');
+{
+  const { execFile } = await import('node:child_process');
+  const raceDir = mkdtempSync(join(tmpdir(), 'dread-race-'));
+  const file = join(raceDir, 'race.db');
+  const script = `import(${JSON.stringify(new URL('../server/db.mjs', import.meta.url).href)}).then((m) => { m.openDb(${JSON.stringify(file)}); console.log('ok'); })`;
+  const runs = await Promise.all(
+    Array.from({ length: 6 }, () =>
+      new Promise((resolve) => {
+        execFile(process.execPath, ['--input-type=module', '-e', script], (err, stdout, stderr) =>
+          resolve({ ok: !err && stdout.includes('ok'), stderr: String(stderr).slice(0, 200) })
+        );
+      })
+    )
+  );
+  const failed = runs.filter((r) => !r.ok);
+  check('6 个进程同时建库全部成功', failed.length === 0, failed.map((r) => r.stderr).join(' | '));
+  rmSync(raceDir, { recursive: true, force: true });
+}
+
 /* ─────────────────────────────── 起服务 ───────────────────────── */
 
 async function waitFor(label, fn, timeoutMs = 15000) {

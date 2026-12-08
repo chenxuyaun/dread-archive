@@ -34,13 +34,14 @@
 - 非法百分号编码的 cookie / 路径会让接口 500；现在返回 4xx。
 - 环境变量写成空值（`PORT=`、`DAILY_CAP=`）被当成 0；现在按未设置处理。
 - `TEMPERATURE=0` 被替换成 0.85。
+- 多个实例同时打开一个新数据库时，后启动的会因 `SQLITE_BUSY` / `duplicate column name` 崩溃（CI 上 multi-instance 偶发失败）：`busy_timeout` 提到最前，建表与迁移放进 `BEGIN IMMEDIATE` 事务。
 
 ### 性能
 - 静态资源返回弱 ETag，`If-None-Match` 命中回 304；带构建哈希 `?v=` 的 `app.js` / `styles.css` 长期缓存（immutable），HTML 仍不缓存；支持 HEAD。
 
 ### 工程
 - `test/run-all.mjs` 统一测试入口：先构建，补上遗漏的 v25 / v30 套件，按套件汇总。
-- 新增 `npm run test:ci`、`test/security.mjs`（37 项）。
+- 新增 `npm run test:ci`、`test/security.mjs`（38 项）。
 - 浏览器套件里过时的断言（文案、select 取值、删除计数）对齐当前界面：browser 138/7 → 144/1，browser-auth 卡死 → 90/0。
 - GitHub Actions：Node 22 / 24 上跑 `npm run test:ci`。
 - 浏览器套件支持 `CHROME_PATH`。
