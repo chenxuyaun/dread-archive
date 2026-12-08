@@ -150,7 +150,18 @@ export function openDb(file) {
   // 两个实例同时打开新库时，后一个在切 WAL / 建表 / 加列时会直接 SQLITE_BUSY 或
   // "duplicate column name" 崩掉（CI 上 multi-instance 偶发失败就是这个）
   db.exec('PRAGMA busy_timeout = 5000');
-  db.exec('PRAGMA journal_mode = WAL');
+  // 切 WAL 时若另一个进程正在切，SQLite 可能绕过 busy_timeout 直接返回 SQLITE_BUSY
+  // （Node 24 的 CI 上出现过 "database is locked"），所以这里自己重试
+  for (let attempt = 0; ; attempt++) {
+    try {
+      db.exec('PRAGMA journal_mode = WAL');
+      break;
+    } catch (err) {
+      const busy = err && (err.errcode === 5 || err.errcode === 6 || /locked|busy/i.test(String(err.message)));
+      if (!busy || attempt >= 50) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+  }
   db.exec('PRAGMA foreign_keys = ON');
   // 建表与迁移放进一个 IMMEDIATE 事务：多个进程同时启动时串行执行，
   // 后来的那个看到的已经是迁移完的表结构
