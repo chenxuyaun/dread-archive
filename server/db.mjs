@@ -671,7 +671,10 @@ export function importUserData(userId, payload) {
       }
       const newKey = uuid();
       keyMap.set(String(item.caseKey || newKey), newKey);
-      insertCase({ caseKey: newKey, userId, record, parentKey: null });
+      // 没有展示编号的（手写 / 别的工具导出的）补一个，否则档案库卡片没有编号可显示。
+      // 编号撞了也没关系：档案库按 caseKey 区分云端副本，编号只是展示用
+      const stored = record.id ? record : { ...record, id: `CASE-${String(100 + crypto.getRandomValues(new Uint32Array(1))[0] % 900)}` };
+      insertCase({ caseKey: newKey, userId, record: stored, parentKey: null });
       casesImported += 1;
     }
 
