@@ -869,19 +869,29 @@ console.log('== 删除云端副本 ==');
   const hasDelete = await evaluate(`Boolean(document.querySelector("[data-delete-case]"))`);
   check('云端卡片有删除按钮', hasDelete === true);
 
+  // 前面的「导入」用例会多出几份云端副本，所以不能再假设删一份就清空：
+  // 记下被删的那一份，只验证它消失、总数减一。
+  // 计数以服务端为准：导入的副本和原副本 id 相同，档案库按 id 去重只显示一张卡片，
+  // 删掉一张后同 id 的另一份会顶上来，数界面上的按钮不可靠
+  const before = await evaluate(`fetch('/api/cases').then((r) => r.json()).then((j) => (j.cases || []).length)`);
+  const targetKey = await evaluate(`document.querySelector("[data-delete-case]").dataset.deleteCase`);
+
   // 确认框在无头里会挂住，先替换成"总是确认"
   await evaluate(`window.confirm = () => true`);
   await evaluate(`document.querySelector("[data-delete-case]").click()`);
 
   const gone = await waitFor(
-    '云端卡片消失',
-    () => evaluate(`!document.querySelector('[data-delete-case]')`),
+    '被删的云端卡片消失',
+    () => evaluate(`!document.querySelector('[data-delete-case="${targetKey}"]')`),
     15000
   );
   check('删除后面档案库里就没有了', gone === true);
 
-  const cloudGone = await evaluate(`!Array.from(document.querySelectorAll(".library-card")).some((c) => c.dataset.kind === "cloud")`);
-  check('云端副本数归零', cloudGone === true);
+  const after = await evaluate(`fetch('/api/cases').then((r) => r.json()).then((j) => (j.cases || []).length)`);
+  check('云端副本数减一', after === before - 1, `${before} → ${after}`);
+
+  const serverGone = await evaluate(`fetch('/api/cases').then((r) => r.json()).then((j) => !(j.cases || []).some((c) => c.caseKey === ${JSON.stringify(targetKey)}))`);
+  check('服务端也删掉了', serverGone === true);
 }
 
 /* ─────────────────────────────────────── 登出 ─────────────────────── */
