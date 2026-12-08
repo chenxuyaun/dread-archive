@@ -579,6 +579,14 @@ console.log('== 分享链接 ==');
   check('分享页有试玩入口', playBtn === true);
 
   await evaluate(`document.querySelector('[data-action="play"]').click()`);
+  // v4：第一次进副本会先给一份可跳过的问卷；陌生人在分享页上同样可以跳过
+  const firstScreen = await waitFor(
+    '分享页出现问卷或试玩',
+    () => evaluate(`document.querySelector("#quiz-form") ? "quiz" : document.querySelector(".play-shell") ? "play" : ""`),
+    15000
+  );
+  check('分享页：开局前给出可跳过的问卷', firstScreen === 'quiz', firstScreen);
+  if (firstScreen === 'quiz') await evaluate(`document.querySelector('[data-quiz="skip"]').click()`);
   await waitFor('分享页进入试玩', () => evaluate(`!!document.querySelector(".play-shell")`), 15000);
   const sharedPlay = await evaluate(`(() => ({
     choices: document.querySelectorAll("[data-play-choice]").length,
@@ -608,6 +616,23 @@ console.log('== 分享链接 ==');
     return JSON.stringify({ ending, record, best, view: document.body.dataset.currentView });
   })()`);
   check('分享页也能记个人最佳', /个人最佳/.test(bestLine), bestLine);
+
+  // v4：结局揭示 + 回放里能看到「它」每一步的真实行动
+  check('分享页结算也有「它骗了你什么」', Boolean(await evaluate(`document.querySelector('.play-reveal')`)));
+  const replayReady = await waitFor('最近对局可回放', () => evaluate(`Boolean(document.querySelector('[data-replay-id]'))`), 10000).catch(() => false);
+  check('最近对局可回放', replayReady === true);
+  if (replayReady) {
+    const revealBefore = await evaluate(`document.querySelector('.play-reveal h3')?.textContent || ''`);
+    await evaluate(`document.querySelector('[data-replay-id]').click()`);
+    await waitFor('回放视图', () => evaluate(`document.body.dataset.currentView === "replay"`), 10000);
+    await evaluate(`document.querySelector('[data-replay="next"]').click()`);
+    await sleep(200);
+    check('回放显示它这一步做了什么', Boolean(await evaluate(`document.querySelector('.replay-it')?.textContent.includes('它')`)));
+    await evaluate(`document.querySelector('[data-replay="end"]').click()`);
+    await sleep(200);
+    const revealAfter = await evaluate(`document.querySelector('.play-reveal h3')?.textContent || ''`);
+    check('回放到结尾：揭示与当时一致', revealAfter && revealAfter === revealBefore, `${revealBefore} | ${revealAfter}`);
+  }
 
   // 回到工作台，后面还要继续测删除
   await send('Page.navigate', { url: `http://127.0.0.1:${APP_PORT}/` });

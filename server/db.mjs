@@ -100,6 +100,14 @@ CREATE TABLE IF NOT EXISTS shares (
 CREATE INDEX IF NOT EXISTS idx_shares_case ON shares(case_key);
 
 /* V3.0 跨周目动态世界记忆：按用户 × 副本（或样例编号）隔离保存 NPC 记忆、态度与势力好感度。 */
+/* v4「它知道你」：开局问卷的答案。只有正式账号、且玩家选了「保存到账号」才会有这一行。
+   存的是清洗后的短文本；不进导出、不进分享、不发给模型。 */
+CREATE TABLE IF NOT EXISTS profiles (
+  user_id    TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  answers    TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS world_states (
   user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   scope_key  TEXT NOT NULL,
@@ -197,6 +205,8 @@ function migrate(d) {
   ensureColumn(d, 'shares', 'expires_at', 'TEXT');
   // 忘了密码时的自救通道：存的也是 scrypt 哈希，用一次就清掉
   ensureColumn(d, 'users', 'recovery_hash', 'TEXT');
+  // v4：对局里「它」的回放数据（槽位名 + 开局记忆 + 每回合采纳的模型意图）；老记录为空 = 没有对手
+  ensureColumn(d, 'plays', 'adversary', 'TEXT');
   // 索引必须等列补好再建：老库上先建索引会报 "no such column"
   d.exec('CREATE INDEX IF NOT EXISTS idx_plays_day ON plays(challenge_day, created_at DESC)');
   d.exec('CREATE INDEX IF NOT EXISTS idx_cases_parent ON cases(parent_key)');
@@ -939,12 +949,46 @@ export function incrementShareViews(token) {
 
 /* ─────────────────────────────────────────── 对局记录 ───────────────── */
 
+function parseAdversary(text) {
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/* ── v4 个人问卷 ── */
+
+export function getProfile(userId) {
+  const row = getDb().prepare('SELECT answers, updated_at FROM profiles WHERE user_id = ?').get(userId);
+  if (!row) return null;
+  try {
+    return { answers: JSON.parse(row.answers), updatedAt: row.updated_at };
+  } catch {
+    return null;
+  }
+}
+
+export function saveProfile(userId, answers) {
+  getDb()
+    .prepare(
+      `INSERT INTO profiles (user_id, answers, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET answers = excluded.answers, updated_at = excluded.updated_at`
+    )
+    .run(userId, JSON.stringify(answers), nowIso());
+}
+
+export function deleteProfile(userId) {
+  return Number(getDb().prepare('DELETE FROM profiles WHERE user_id = ?').run(userId).changes || 0) > 0;
+}
+
 export function insertPlay(play) {
   const id = uuid();
   getDb()
     .prepare(
-      `INSERT INTO plays (id, case_key, challenge_day, user_id, record_id, title, difficulty, choices, turns, clue, sanity, time_left, ending_kind, ending_title, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO plays (id, case_key, challenge_day, user_id, record_id, title, difficulty, choices, turns, clue, sanity, time_left, ending_kind, ending_title, adversary, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       id,
@@ -961,6 +1005,7 @@ export function insertPlay(play) {
       play.timeLeft,
       play.endingKind,
       play.endingTitle || null,
+      play.adversary ? JSON.stringify(play.adversary) : null,
       nowIso()
     );
   return id;
@@ -982,6 +1027,7 @@ export function listPlays(userId, { caseKey = null, limit = 30 } = {}) {
     title: row.title,
     difficulty: row.difficulty,
     choices: JSON.parse(row.choices),
+    adversary: parseAdversary(row.adversary),
     turns: row.turns,
     clue: row.clue,
     sanity: row.sanity,
@@ -1115,6 +1161,7 @@ export function listPlaysByDay(userId, day, limit = 30) {
       title: row.title,
       difficulty: row.difficulty,
       choices: JSON.parse(row.choices),
+      adversary: parseAdversary(row.adversary),
       turns: row.turns,
       clue: row.clue,
       sanity: row.sanity,
