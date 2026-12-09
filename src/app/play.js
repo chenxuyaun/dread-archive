@@ -579,12 +579,14 @@ function profileLinkMarkup() {
 export function adversaryHudMarkup(run) {
   const adv = run?.adversary;
   if (!adv || run.status !== "playing") return "";
+  const need = appState.playEngine.TRUTHS_FOR_BEST || 2;
   const mode = appState.adversaryMode === "ai" ? "模型推演" : appState.serviceState?.ready ? "本地规则（模型暂不可用）" : "本地规则";
   return `<section class="adv-hud" data-distance="${adv.distance}" aria-label="它">
     <div class="adv-hud-mark" aria-hidden="true">它</div>
     <div class="adv-hud-body">
       <p class="adv-hud-line">${adv.exposed ? `伪装已撕掉——它不再是「${esc(adv.exposedAs || "")}」。` : "它在这里，装成了某个人。你不知道是谁。"}</p>
-      <p class="adv-hud-dist">距离：<b>${DISTANCE_TEXT[adv.distance] || "远处"}</b> · <span class="adv-hud-mode">${esc(mode)}</span></p>
+      <p class="adv-hud-dist">距离：<b>${DISTANCE_TEXT[adv.distance] || "远处"}</b> · <span class="adv-hud-truths" title="最好结局要从它嘴里拿到 ${need} 条真相">真相 <b>${Math.min(adv.truths || 0, need)}/${need}</b></span> · <span class="adv-hud-mode">${esc(mode)}</span></p>
+      ${adv.distance === 0 ? `<p class="adv-hud-warn">它就在你身后。回头看一眼（${esc(appState.playEngine.actionLabel(run.record, "observe"))}）。</p>` : ""}
     </div>
     ${run.turn === 0 ? profileLinkMarkup() : ""}
   </section>`;
@@ -597,7 +599,7 @@ function voiceMarkup(run, enc) {
   return `<section class="play-voice" aria-label="有人对你说话">
     <p class="play-voice-who">「${esc(v.speaker)}」对你说</p>
     <blockquote class="play-voice-line">${escP(v.line)}</blockquote>
-    <p class="play-voice-hint">它的建议：<b>${esc(label)}</b>。照做、不理，或者识破它。<span>这里的人不认识你，也不会背错${esc(playResourceLabels(run.record).rule)}。</span></p>
+    <p class="play-voice-hint">它的建议：<b>${esc(label)}</b>。照做、不理，或者识破它。<span>这里的人不认识你，也不会背错${esc(playResourceLabels(run.record).rule)}。它的真话总是让你冒险——拿到 ${appState.playEngine.TRUTHS_FOR_BEST || 2} 条才能走到最好的结局。</span></p>
   </section>`;
 }
 
@@ -629,7 +631,7 @@ export function revealMarkup(run) {
   return `<section class="play-reveal" aria-label="它骗了你什么" data-betrayed="${r.betrayed ? "1" : "0"}">
     <p class="play-reveal-kicker">揭示 · 它骗了你什么</p>
     <h3>${headline}</h3>
-    <p class="play-reveal-goal">它想要的：${esc(r.goal)} · 说了 ${r.lies} 句假话，你上当 ${r.fooled} 次${r.aiTurns ? ` · ${r.aiTurns} 个回合由模型推演` : ""}</p>
+    <p class="play-reveal-goal">它想要的：${esc(r.goal)} · 说了 ${r.lies} 句假话，你上当 ${r.fooled} 次 · 从它嘴里拿到真相 ${Math.min(r.truths || 0, appState.playEngine.TRUTHS_FOR_BEST || 2)}/${appState.playEngine.TRUTHS_FOR_BEST || 2}${r.aiTurns ? ` · ${r.aiTurns} 个回合由模型推演` : ""}</p>
     ${rows ? `<ol class="reveal-list">${rows}</ol>` : `<p class="reveal-empty">它这一局没有开口。它只是看着你。</p>`}
     <details class="reveal-acts"><summary>它每一回合真正做了什么</summary><ol>${acts}</ol></details>
   </section>`;

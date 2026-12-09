@@ -13,16 +13,22 @@
  *
  * ── 规则 ──────────────────────────────────────────────────────────────
  * 它每回合做一件事：
- *   stalk   逼近一步（距离 3 → 0）。贴到身后时，你下一回合不「观察」就会被碰到：理智 -1、时间 -1
+ *   stalk   逼近一步（距离 3 → 0）。贴到身后时，你下一回合不「观察」（回头）就会被碰到：理智 -1、时间 -1
+ *           猎手模式（连着两次不理它的真话）：一次逼近两步；碰到你理智 -4、不扣时间，碰完只退到身后一步（惊悚及以上不退）
  *   trap    在某种行动上设陷阱（最多 2 个）。你下次做这种行动：理智 -2
- *   whisper 伪装成某个 NPC 给你一句建议，可真可假
+ *   whisper 伪装成某个 NPC 给你一句建议，可真可假。真话永远指向一条冒险的路（强闯 / 铤而走险）
  *   betray  只在你最信它的时候：一句致命的假话。照做：理智 -3、时间 -1、线索 -1
  *   wait    什么也不做（看着你）
  *
  * 你对「声音」可以：
- *   照做   真话 → 线索 +1（它的真话还会让你更信它）；假话 → 理智 -2
+ *   照做   真话 → 线索 +1、拿到一条「真相」，那一步冒险的理智代价被免掉（它的真话还会让你更信它）；假话 → 理智 -3
  *   不理   什么也不发生
  *   识破   时间 -1。认对了：线索 +1、理智 +1，它的伪装被撕掉；认错了：理智 -1，冤枉的 NPC 好感 -15
+ *
+ * 最好结局要从它嘴里拿到 TRUTHS_FOR_BEST（2）条「真相」：完全不理它拿不到，全听它的会被骗死。
+ *
+ * 它贴到身后时你回头（观察）：它退开，顺手埋下的陷阱也一并露馅（全部拆掉）。
+ * 所以「完全不理它、但每次被追猎都回头」的打法不会输——也拿不到最好结局。
  *
  * 它看不全你：强闯、冒进、识破总会被它听见；守规矩/稳妥要它在两步内；观察要它贴在一步内。
  *
@@ -35,6 +41,16 @@ import { SLOT_IDS, keepAllowedTokens, token } from './personal.mjs';
 
 export const ADV_ACTS = Object.freeze(['stalk', 'trap', 'whisper', 'betray', 'wait']);
 export const TRAPPABLE = Object.freeze(['observe', 'follow', 'force', 'careful', 'bold']);
+/** 最好结局需要从它那里拿到几条「真相」（照做它的真话） */
+export const TRUTHS_FOR_BEST = 2;
+/** 照做它的假话的理智代价 */
+const LIE_COST = 3;
+/** 它的真话只指向这些冒险行动；照做真话时免掉的理智代价 */
+export const RISKY = Object.freeze({ bold: 1, force: 2 });
+/** 这回合它的真话能指向哪些行动（冒险的那几条） */
+export function truthTargets(advice) {
+  return ['bold', 'force'].filter((id) => advice.includes(id));
+}
 const LOUD = new Set(['force', 'bold', 'expose', 'investigate']);
 const MID = new Set(['follow', 'careful', 'useItem']);
 
@@ -116,6 +132,7 @@ export function initAdversary(record, { npcs = [], memory = null, slots = [], ru
     seed,
     distance: 3,
     trust: 0,
+    truths: 0,
     threshold,
     disguise,
     exposed: false,
@@ -180,7 +197,10 @@ export function legalizeIntent(intent, { adv, advice }) {
     if (adv.betrayed || adv.trust < adv.threshold) return null;
     return { act, target, line, truthful: false, why };
   }
-  return { act, target, line, truthful: intent.truthful === true, why };
+  const truthful = intent.truthful === true;
+  // 和启发式对手同一条规则：它的真话专门引导你冒险。真话指向稳妥行动 → 不合法
+  if (truthful && !truthTargets(advice).includes(target)) return null;
+  return { act, target, line, truthful, why };
 }
 
 /** 台词清洗：去标记字符、去换行、只留允许的占位符 */
@@ -223,6 +243,7 @@ export function adversaryView(run, { advice, labelOf }) {
       exposed: adv.exposed,
       betrayed: adv.betrayed,
       trust: adv.trust,
+      truthsGiven: adv.truths || 0,
       betrayWhenTrustAtLeast: adv.threshold,
       traps: adv.traps,
       npcs: adv.npcs,
@@ -238,6 +259,7 @@ export function adversaryView(run, { advice, labelOf }) {
       acts: legalActs(adv),
       adviceOptions: advice.map((id) => ({ id, label: labelOf(id) })),
       trapTargets: TRAPPABLE.filter((t) => !adv.traps.includes(t)),
+      truthTargets: truthTargets(advice),
       tokens: adv.slots.map((s) => token(s)),
     },
   };
@@ -263,6 +285,11 @@ function worstAdvice(advice, goal, run) {
   return pref.find((id) => advice.includes(id)) || advice[0];
 }
 
+/** 它的真话：总是指向一条冒险的路（没有冒险选项时退回稳妥建议，但那就不算真话） */
+function riskyAdvice(advice) {
+  return truthTargets(advice)[0] || null;
+}
+
 function bestAdvice(advice, run) {
   if (run.clue < 2 && advice.includes('observe')) return 'observe';
   if (advice.includes('careful') && run.clue >= 2) return 'careful';
@@ -271,9 +298,9 @@ function bestAdvice(advice, run) {
 }
 
 const WHISPER_TRUE = [
-  (s, a) => `${s}压低声音：「先${a}。现在别急着往前。」`,
+  (s, a) => `${s}压低声音：「${a}。现在就去，前面那段是空的。」`,
   (s, a) => `${s}从你身侧经过，像是自言自语：「${a}，这一步不会错。」`,
-  (s, a) => `${s}没看你，手指在墙上点了点：「${a}。」`,
+  (s, a) => `${s}没看你，手指在墙上点了点：「别等了，${a}。」`,
 ];
 const WHISPER_LIE = [
   (s, a, fake) => `${s}拉住你的袖子：「规矩上写着『${fake}』。信我，${a}，快。」`,
@@ -321,9 +348,10 @@ export function heuristicIntent(run, { advice, labelOf }) {
   // 最信它的时候背叛
   if (legal.includes('betray') && advice.length && run.turn >= 3) {
     const target = worstAdvice(advice, adv.goal, run);
+    // 背叛也带破绽：要么叫出那个人，要么背错一条规矩——会甄别的人躲得开
     const line = named
       ? `「${token('name')}在这儿。」那个声音贴着你耳朵，是你记得的那种语气：「这么久了，你信我一次——${labelOf(target)}。」`
-      : `${speaker}按住你的肩，语气和前几次一样笃定：「最后一次，信我——${labelOf(target)}。」`;
+      : `${speaker}按住你的肩，语气和前几次一样笃定：「规矩写着『${fakeRule(pickRule(run, r))}』。最后一次，信我——${labelOf(target)}。」`;
     return { act: 'betray', target, line, truthful: false, why: '你已经信了它' };
   }
 
@@ -333,17 +361,21 @@ export function heuristicIntent(run, { advice, labelOf }) {
   }
 
   // 你不听它的：换成猎手模式——贴近，在你最常做的事上埋坑
-  if ((adv.ignored || 0) >= 2) {
+  if (hunting(adv)) {
     const seen = mostSeen(adv);
     const target = [seen, ...advice, ...TRAPPABLE].find((t) => t && TRAPPABLE.includes(t) && !adv.traps.includes(t));
-    if (adv.distance > 1 && roll < 0.45) return { act: 'stalk', why: '你不听它的，它就自己过来' };
+    if (adv.distance > 0 && roll < HUNT_STALK) return { act: 'stalk', why: '你不听它的，它就自己过来' };
     if (target && legal.includes('trap') && roll < 0.8) return { act: 'trap', target, why: seen ? `它听见你一直在${labelOf(seen)}` : '你不听它的' };
     if (legal.includes('stalk')) return { act: 'stalk', why: '靠近一步' };
   }
 
-  // 头几句话说真话：先让你信它
-  if (advice.length && (run.turn <= 1 || (adv.trust < adv.threshold && roll < 0.5))) {
-    const target = bestAdvice(advice, run);
+  // 头几句话说真话：先让你信它。真话专门引导你冒险
+  const risky = riskyAdvice(advice);
+  // 连着两句假话之后，它得再给一句真话垫一垫——否则谁也不会再信它
+  const recent = adv.deceptions.filter((d) => d.from === 'it').slice(-2);
+  const owesTruth = recent.length === 2 && recent.every((d) => !d.truthful);
+  if (risky && (run.turn <= 1 || (adv.trust < adv.threshold && (roll < 0.6 || owesTruth)))) {
+    const target = risky;
     const tpl = WHISPER_TRUE[Math.floor(r() * WHISPER_TRUE.length)];
     return { act: 'whisper', target, line: tpl(speaker, labelOf(target)), truthful: true, why: '先说几句真话' };
   }
@@ -359,12 +391,34 @@ export function heuristicIntent(run, { advice, labelOf }) {
     const pool = named && run.turn >= 4 ? WHISPER_LIE_NAMED : WHISPER_LIE;
     const tpl = pool[Math.floor(r() * pool.length)];
     // 只背错「副本自己的」规矩；织进来的个人化规矩不拿来改（改出来不像话）
-    const rules = (Array.isArray(run.record?.rules) ? run.record.rules : []).filter((x) => !String(x).includes('{{'));
-    const fake = fakeRule(rules.length ? rules[Math.floor(r() * rules.length)] : '');
+    const fake = fakeRule(pickRule(run, r));
     return { act: 'whisper', target, line: tpl(speaker, labelOf(target), fake), truthful: false, why: '半真半假' };
   }
   return legal.includes('stalk') ? { act: 'stalk', why: '靠近一步' } : { act: 'wait', why: '看着你' };
 }
+
+/** 只背错「副本自己的」规矩；织进来的个人化规矩不拿来改（改出来不像话） */
+function pickRule(run, r) {
+  const rules = (Array.isArray(run.record?.rules) ? run.record.rules : []).filter((x) => !String(x).includes('{{'));
+  return rules.length ? rules[Math.floor(r() * rules.length)] : '';
+}
+
+/** 猎手模式：连着两次不理它的真话之后，它不再费口舌 */
+export function hunting(adv) {
+  return !adv.exposed && (adv.ignored || 0) >= HUNT_AFTER;
+}
+/** 猎手模式下贴身被碰到的理智代价（回头看就能躲开） */
+const HUNT_TOUCH = 4;
+/** 猎手模式下每回合逼近的概率 */
+/** 猎手模式下碰完你只退到这么远（微恐）；惊悚及以上不退 */
+const HUNT_RETREAT = 1;
+/** 连着不理它几次真话之后进入猎手模式 */
+const HUNT_AFTER = 2;
+/** 猎手模式下被碰到不扣时间：它要的是你的理智，不是让你早点出去 */
+const HUNT_TIME = 0;
+/** 猎手模式下一次逼近几步 */
+const HUNT_STEP = 2;
+const HUNT_STALK = 0.5;
 
 function mostSeen(adv) {
   const counts = {};
@@ -386,8 +440,12 @@ export function resolvePlayerAgainstAdversary(next, actionId, { labelOf }) {
   const adv = next.adversary;
   const logs = [];
   const turn = next.turn; // 已经 +1
-  const delta = { sanity: 0, clue: 0, time: 0 };
+  const delta = { sanity: 0, clue: 0, time: 0, stance: 0 };
 
+  // 它贴在身后时你回头：先看见它，再看见它埋的东西——这一步的陷阱不会触发
+  const lookBack = adv.distance === 0 && actionId === 'observe';
+  const trapsFound = lookBack ? adv.traps.length : 0;
+  if (lookBack) adv.traps = [];
   if (adv.traps.includes(actionId)) {
     adv.traps = adv.traps.filter((t) => t !== actionId);
     delta.sanity -= 2;
@@ -416,9 +474,18 @@ export function resolvePlayerAgainstAdversary(next, actionId, { labelOf }) {
       }
     } else if (actionId === v.advice) {
       entry.response = 'followed';
-      if (v.truthful) {
+      if (v.truthful && v.from === 'it') {
         delta.clue += 1;
-        if (v.from === 'it') adv.trust += 1;
+        adv.trust += 1;
+        adv.truths = (adv.truths || 0) + 1;
+        const refund = RISKY[actionId] || 0;
+        delta.sanity += refund;
+        // 照着真话押上不算瞎冒进：这一步不计入「一路冒进」
+        if (actionId === 'bold') delta.stance += 1;
+        entry.outcome = `真话：线索 +1，真相 ${Math.min(adv.truths, TRUTHS_FOR_BEST)}/${TRUTHS_FOR_BEST}`;
+        logs.push({ kind: 'good', text: `你照着那句话${labelOf(actionId)}——那条路真的走得通。它这次说的是真相。（线索 +1，真相 ${Math.min(adv.truths, TRUTHS_FOR_BEST)}/${TRUTHS_FOR_BEST}${refund ? '，这一步没伤到你' : ''}）` });
+      } else if (v.truthful) {
+        delta.clue += 1;
         entry.outcome = '真话：线索 +1';
         logs.push({ kind: 'good', text: `你照着那句话${labelOf(actionId)}，果然对。（线索 +1）` });
       } else if (v.betray) {
@@ -429,14 +496,21 @@ export function resolvePlayerAgainstAdversary(next, actionId, { labelOf }) {
         entry.outcome = '背叛：理智 -3，时间 -1，线索 -1';
         logs.push({ kind: 'betray', text: `你照做了。然后你听见身后有人笑——用的是${v.speaker === '它' ? '你自己' : `「${v.speaker}」`}的声音。（理智 -3，时间 -1，线索 -1）`, speaker: v.speaker, line: v.line });
       } else {
-        delta.sanity -= 2;
-        entry.outcome = '假话：理智 -2';
-        logs.push({ kind: 'lie', text: `你照着那句话${labelOf(actionId)}。不对——这一步是错的。（理智 -2）` });
+        delta.sanity -= LIE_COST;
+        entry.outcome = `假话：理智 -${LIE_COST}`;
+        logs.push({ kind: 'lie', text: `你照着那句话${labelOf(actionId)}。不对——这一步是错的。（理智 -${LIE_COST}）` });
       }
     } else if (!v.truthful) {
       entry.outcome = '你没上当';
+      // 背叛落空：它知道你没那么信它，只能从头再骗——重新攒信任，期间还得接着说真话
+      if (v.betray) adv.trust = 0;
     }
-    if (v.from === 'it') adv.ignored = entry.response === 'ignored' ? (adv.ignored || 0) + 1 : 0;
+    // 它记仇的是你不理它的「真话」：真话都不听的人，它就不费口舌了，直接猎你。
+    // 不理它的假话（你看穿了）只会让它换一套说辞，不会立刻翻脸。
+    if (v.from === 'it') {
+      if (entry.response === 'ignored') { if (v.truthful) adv.ignored = (adv.ignored || 0) + 1; }
+      else adv.ignored = 0;
+    }
     adv.deceptions.push(entry);
     adv.voice = null;
   }
@@ -444,12 +518,21 @@ export function resolvePlayerAgainstAdversary(next, actionId, { labelOf }) {
   if (adv.distance === 0) {
     if (actionId === 'observe') {
       adv.distance = 2;
-      logs.push({ kind: 'adversary', text: '你猛地回头。走廊尽头有什么东西退进了黑暗里——它刚才就在你身后。' });
+      logs.push({ kind: 'adversary', text: `你猛地回头。走廊尽头有什么东西退进了黑暗里——它刚才就在你身后。${trapsFound ? '它一路埋下的东西也露了出来，你一一绕开。' : ''}` });
     } else {
-      adv.distance = 2;
-      delta.sanity -= 1;
-      delta.time -= 1;
-      logs.push({ kind: 'adversary', text: '有什么东西碰了一下你的后颈。很凉，像一根手指。你愣在原地很久。（理智 -1，时间 -1）' });
+      if (!hunting(adv) || HUNT_TIME) delta.time -= 1;
+      // 猎手模式下它碰完你不走远：只退半步，下一回合还贴着你
+      // 难度越高（初始理智越少）退得越少：惊悚及以上它碰完就留在你身后
+      adv.distance = hunting(adv) ? (next.sanityMax < 10 ? 0 : HUNT_RETREAT) : 2;
+      if (hunting(adv)) {
+        // 猎手模式：它不再只是碰你一下
+        const touch = HUNT_TOUCH;
+        delta.sanity -= touch;
+        logs.push({ kind: 'adversary', text: `一只手从背后捂住了你的嘴。很凉，很久。等它松开，你已经不记得自己在数什么了。（理智 -${touch}）` });
+      } else {
+        delta.sanity -= 1;
+        logs.push({ kind: 'adversary', text: '有什么东西碰了一下你的后颈。很凉，像一根手指。你愣在原地很久。（理智 -1，时间 -1）' });
+      }
     }
   }
   return { logs, delta };
@@ -487,7 +570,8 @@ export function adversaryTurn(next, actionId, { intent, advice, labelOf }) {
 
   const record = { turn: next.turn, act: decided.act, source, why: decided.why || '' };
   if (decided.act === 'stalk') {
-    adv.distance = Math.max(0, adv.distance - 1);
+    // 猎手模式下它不再踮着脚走：一次逼近两步
+    adv.distance = Math.max(0, adv.distance - (hunting(adv) ? HUNT_STEP : 1));
     record.detail = adv.distance === 0 ? '贴到了你身后' : `逼近到距离 ${adv.distance}`;
     if (adv.distance === 0) logs.push({ kind: 'adversary', text: '你后颈发紧。有什么东西，就在你身后一步的地方。' });
     else if (adv.distance === 1) logs.push({ kind: 'adversary', text: '脚步声和你的步子对上了。多了半拍。' });
@@ -542,6 +626,7 @@ export function buildReveal(adv) {
     exposed: adv.exposed,
     betrayed: adv.betrayed,
     trust: adv.trust,
+    truths: adv.truths || 0,
     voices: [...adv.deceptions, ...pending],
     lies: lies.length,
     fooled: fooled.length,

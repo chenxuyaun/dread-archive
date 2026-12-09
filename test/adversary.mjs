@@ -15,7 +15,8 @@ import {
   extractWorldMemorySnapshot,
   currentEncounter,
 } from '../src/play-engine.mjs';
-import { legalizeIntent, heuristicIntent, observe, fakeRule, cleanLine, compactMemory } from '../src/adversary.mjs';
+import { legalizeIntent, heuristicIntent, observe, fakeRule, cleanLine, compactMemory, TRUTHS_FOR_BEST, truthTargets } from '../src/adversary.mjs';
+import { hiddenUnlocked, truthsEnough } from '../src/play-engine.mjs';
 import { sanitizeAnswer, sanitizeProfile, renderTokens, redactDeep, keepAllowedTokens, weaveRecord, slotsOf, QUESTIONS } from '../src/personal.mjs';
 
 let pass = 0;
@@ -100,7 +101,7 @@ console.log('== 模型意图：采纳、合法化、降级 ==');
   check('视图不含个人答案字段', !JSON.stringify(view).includes('profile') && !('answers' in view));
   check('视图里玩家的「观察」在远处看不见', view.player.seen.at(-1).action === '?', JSON.stringify(view.player.seen));
 
-  const intent = { act: 'whisper', target: 'observe', line: '值夜人贴着墙说：「观察，先别动。」', truthful: true, why: '先取信' };
+  const intent = { act: 'whisper', target: 'force', line: '值夜人贴着墙说：「强闯，前面是空的。」', truthful: true, why: '先取信' };
   const a = applyChoice(run, 'observe', { intent });
   check('合法意图被采纳', a.adversary.log.at(-1).source === 'ai' && a.adversary.voice?.line === intent.line);
   check('采纳的意图写进回放数据', adversaryRecordOf(a).intents[0]?.act === 'whisper');
@@ -119,6 +120,125 @@ console.log('== 模型意图：采纳、合法化、降级 ==');
   check('台词截到 60 字、去掉标记与未知占位符', Array.from(longLine).length <= 60 && !/[<>]|evil/.test(longLine), longLine);
   check('允许的占位符保留', cleanLine('是我，{{P.name}}。', 60, ['name']) === '是我，{{P.name}}。');
   check('没填的槽位占位符被删', cleanLine('是我，{{P.name}}。', 60, []) === '是我，。');
+}
+
+console.log('== 平衡：真相、冒险的真话、回头 ==');
+{
+  const run = createRun(record, { adversary: {} });
+  const view = adversaryViewFor(run, 'observe');
+  check('视图告诉模型：真话只能指向冒险行动', JSON.stringify(view.legal.truthTargets) === JSON.stringify(['force']), JSON.stringify(view.legal.truthTargets));
+  check('视图里有已给出的真相条数', view.you.truthsGiven === 0);
+  check('truthTargets 只挑冒险行动', JSON.stringify(truthTargets(['careful', 'bold', 'observe'])) === '["bold"]' && truthTargets(['observe', 'follow']).length === 0);
+  const safeTruth = applyChoice(run, 'observe', { intent: { act: 'whisper', target: 'observe', line: '值夜人：「观察。」', truthful: true } });
+  check('模型的真话指向稳妥行动 → 拒绝，改用启发式', safeTruth.adversary.log.at(-1).source === 'rule' && adversaryRecordOf(safeTruth).intents[0] === null);
+  const safeLie = legalizeIntent({ act: 'whisper', target: 'observe', line: '值夜人：「观察。」', truthful: false }, { adv: run.adversary, advice: ['observe', 'follow', 'force'] });
+  check('假话可以指向任何行动', safeLie && safeLie.truthful === false);
+
+  // 启发式的真话也只指向冒险行动
+  let truthsSeen = 0;
+  let riskyOnly = true;
+  for (let i = 0; i < 40; i += 1) {
+    const r = playNaive({ ...record, id: `CASE-${700 + i}` }, { adversary: {} });
+    for (const v of r.reveal.voices) {
+      if (v.from !== 'it' || !v.truthful) continue;
+      truthsSeen += 1;
+      if (!['force', 'bold'].includes(v.advice)) riskyOnly = false;
+    }
+  }
+  check('启发式：它的真话全部引导冒险（强闯 / 铤而走险）', truthsSeen > 0 && riskyOnly, `${truthsSeen} 句`);
+
+  const a = applyChoice(run, 'observe', { intent: { act: 'whisper', target: 'force', line: '值夜人：「强闯，前面是空的。」', truthful: true } });
+  const b = applyChoice(a, 'force');
+  check('照做它的真话：拿到一条真相', b.adversary.truths === 1, String(b.adversary.truths));
+  check('照做它的真话：强闯的理智代价被免掉', b.sanity === a.sanity, `${a.sanity} → ${b.sanity}`);
+  check('照做它的真话：日志写明真相进度', b.log.some((l) => l.text.includes(`真相 1/${TRUTHS_FOR_BEST}`)));
+
+  // 线索够了但没有真相：拿不到最好结局
+  let skip = createRun(record, { adversary: {} });
+  for (let i = 0; i < 30 && skip.status === 'playing'; i += 1) {
+    const v = skip.adversary.voice;
+    let id = skip.adversary.distance === 0 ? 'observe' : skip.clue < 2 ? 'observe' : choicesFor(skip).some((c) => c.id === 'careful') ? 'careful' : 'follow';
+    if (v && v.from === 'it' && v.advice === id) id = id === 'observe' ? 'follow' : 'observe';
+    const n = applyChoice(skip, id);
+    skip = n === skip ? applyChoice(skip, 'observe') : n;
+  }
+  check('完全不理它：线索再多也拿不到最好结局', skip.endingKind !== 'best' && skip.adversary.truths === 0, `${skip.endingKind} clue=${skip.clue}`);
+  check('没拿够真相时结算日志会说明', skip.endingKind !== 'normal' || skip.log.some((l) => l.text.includes('条真相')));
+  check('没开对手的局不看真相', truthsEnough(createRun(record)) === true);
+  const gated = { ...createRun(record, { adversary: {} }), ruleCursor: 2, clue: 5 };
+  check('开了对手：没拿够真相，「追查真相」不解锁', hiddenUnlocked(gated) === false);
+  check('拿够真相后才解锁', hiddenUnlocked({ ...gated, adversary: { ...gated.adversary, truths: TRUTHS_FOR_BEST } }) === true);
+}
+
+console.log('== 背叛落空 ==');
+{
+  let run = createRun(record, { adversary: {} });
+  for (let i = 0; i < 20 && run.status === 'playing' && !run.adversary.voice?.betray; i += 1) {
+    const v = run.adversary.voice;
+    const n = applyChoice(run, v && v.truthful ? v.advice : run.adversary.distance === 0 ? 'observe' : 'follow');
+    run = n === run ? applyChoice(run, 'observe') : n;
+  }
+  if (run.adversary.voice?.betray && run.status === 'playing') {
+    const avoid = choicesFor(run).map((c) => c.id).find((id) => id !== run.adversary.voice.advice && id !== 'expose');
+    const after = applyChoice(run, avoid);
+    check('没照着背叛的话做：信任清零，它得从头再骗', after.adversary.trust === 0 && after.adversary.betrayed === false, `trust=${after.adversary.trust}`);
+  } else {
+    check('（跳过）这份副本没走到背叛', true);
+  }
+}
+
+console.log('== 平衡：三种打法（各 120 局 × 微恐 / 惊悚）==');
+{
+  const plan = (run) => {
+    const ids = choicesFor(run).map((c) => c.id);
+    if (ids.includes('investigate')) return 'investigate';
+    if (ids.includes('careful')) return run.clue >= 2 ? 'careful' : 'observe';
+    if (run.clue < 2) return 'observe';
+    if (run.sanity <= 4 && ids.includes('useItem')) return 'useItem';
+    return run.turn % 3 === 1 ? 'observe' : 'follow';
+  };
+  const tell = (run) => {
+    const v = run.adversary?.voice;
+    if (!v) return false;
+    const q = /『([^』]+)』/.exec(v.line);
+    return /\{\{P\.name\}\}/.test(v.line) || !!(q && !run.record.rules.includes(q[1]));
+  };
+  const policies = {
+    lookback: (run) => (run.adversary.distance === 0 ? 'observe' : plan(run)),
+    skeptic: (run) => plan(run),
+    smart: (run) => {
+      const v = run.adversary.voice;
+      if (!v) return plan(run);
+      if (tell(run)) {
+        if (run.adversary.truths >= TRUTHS_FOR_BEST) return 'expose';
+        // 看穿了就别照它说的做：换一个
+        const p = plan(run);
+        return p !== v.advice ? p : choicesFor(run).map((c) => c.id).find((id) => id !== v.advice && ['observe', 'follow', 'careful'].includes(id)) || p;
+      }
+      return v.advice;
+    },
+  };
+  const tally = {};
+  for (const diff of ['微恐', '惊悚']) {
+    for (const [name, pick] of Object.entries(policies)) {
+      const t = (tally[`${name}·${diff}`] = { best: 0, lost: 0 });
+      for (let i = 0; i < 120; i += 1) {
+        let run = createRun({ ...record, difficulty: diff, id: `CASE-${900 + i}`, title: `钟楼 ${i}` }, { adversary: {} });
+        for (let g = 0; g < 40 && run.status === 'playing'; g += 1) {
+          const n = applyChoice(run, pick(run));
+          run = n === run ? applyChoice(run, 'observe') : n;
+        }
+        if (run.endingKind === 'best') t.best += 1;
+        if (run.endingKind === 'lost') t.lost += 1;
+      }
+    }
+  }
+  for (const diff of ['微恐', '惊悚']) {
+    check(`${diff}：不理它但每次被追猎都回头 → 永远不输`, tally[`lookback·${diff}`].lost === 0, JSON.stringify(tally[`lookback·${diff}`]));
+    check(`${diff}：不理它但每次被追猎都回头 → 也拿不到最好结局`, tally[`lookback·${diff}`].best === 0);
+    check(`${diff}：完全不理 → 0 最好结局，且会输`, tally[`skeptic·${diff}`].best === 0 && tally[`skeptic·${diff}`].lost > 0, JSON.stringify(tally[`skeptic·${diff}`]));
+    check(`${diff}：抓破绽、甄别真假 → 全部最好结局`, tally[`smart·${diff}`].best === 120, JSON.stringify(tally[`smart·${diff}`]));
+  }
 }
 
 console.log('== 背叛与揭示 ==');
