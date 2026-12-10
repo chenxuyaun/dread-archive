@@ -1,6 +1,6 @@
 {
   "name": "horror-dungeon-generator",
-  "version": "3.1.0",
+  "version": "4.0.0",
   "private": true,
   "type": "module",
   "description": "歧路档案 · 恐怖副本生成器（原生 HTML/CSS/JS + 零依赖 Node 生成服务）",
@@ -35,6 +35,8 @@
     "test:multi-instance": "node test/multi-instance.mjs",
     "test:v25": "node test/v25.mjs",
     "test:v30": "node test/v30.mjs",
-    "test:security": "node test/security.mjs"
+    "test:security": "node test/security.mjs",
+    "test:adversary": "node test/adversary.mjs",
+    "test:v40": "node test/v40.mjs"
   }
 }
