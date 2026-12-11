@@ -1,3 +1,4 @@
+import { startStationLab } from "./station-lab-view.js";
 /**
  * play.js —— 试玩：中途存档、世界记忆、试玩视图与交互
  */
@@ -291,6 +292,7 @@ export function playView() {
       <button class="plain-button" type="button" data-play="back">${icon("arrow")}回到副本</button>
     </header>
 
+    ${stage ? `<button class="small-link station-lab-link" type="button" data-play="station-lab">站厅行动实验 · 可走动</button>` : ""}
     ${stage || (() => {
       const heroUrl = appState.playArtMap.scene || run.record.sceneUrl || coverImageOf(run.record);
       const castItems = (run.record.entities || [])
@@ -556,6 +558,11 @@ export function bindPlay() {
     }
     const control = event.target.closest("[data-play]");
     if (!control) return;
+    if (control.dataset.play === "station-lab") {
+      if (appState.playBusy) return;
+      startStationLab(renderPlay);
+      return;
+    }
     if (control.dataset.play === "replay-current") {
       startCurrentReplay();
       return;

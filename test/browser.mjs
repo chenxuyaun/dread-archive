@@ -1444,6 +1444,37 @@ console.log('== 互动站厅：场景入口、折叠菜单、手机通关 ==');
   await send('Emulation.clearDeviceMetricsOverride');
 }
 
+console.log('== 停电站厅：键盘卷帘门、触屏广播检修道 ==');
+{
+  await evaluate(`document.querySelector('[data-replay="exit"]').click()`);
+  await waitFor('原试玩的实验入口', () => evaluate(`!!document.querySelector('[data-play="station-lab"]')`));
+  await evaluate(`document.querySelector('[data-play="station-lab"]').click()`);
+  await waitFor('行动实验地图', () => evaluate(`!!document.querySelector('#station-map .st-player')`));
+  const stepKey=async(key) => {
+    const code={ArrowUp:38,ArrowDown:40,ArrowRight:39,ArrowLeft:37,e:69}[key];
+    await send('Input.dispatchKeyEvent',{type:'keyDown',key,code:key==='e'?'KeyE':key,windowsVirtualKeyCode:code});
+    await send('Input.dispatchKeyEvent',{type:'keyUp',key,code:key==='e'?'KeyE':key,windowsVirtualKeyCode:code});
+  };
+  for(const key of ['ArrowUp','ArrowUp','ArrowRight','e']) await stepKey(key);
+  check('键盘接通卷帘门且巡查者能听见', await evaluate(`document.querySelector('#station-map').dataset.power === 'gate' && document.querySelector('#station-guard').textContent === '循声查看'`));
+  for(const key of ['ArrowUp','ArrowRight','ArrowRight','ArrowRight','ArrowDown','ArrowRight','ArrowRight','ArrowRight','ArrowRight','ArrowRight','ArrowRight','ArrowDown','ArrowDown']) await stepKey(key);
+  check('卷帘门走法真实通关', await evaluate(`document.querySelector('#station-state').dataset.result === 'escaped' && document.querySelector('#station-state').textContent.includes('卷帘门')`));
+  await evaluate(`document.querySelector('[data-station-ui="reset"]').click()`);
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  check('390px 下容器不溢出且方向键够大',await evaluate(`document.documentElement.scrollWidth<=innerWidth && document.querySelector('[data-station-ui="right"]').getBoundingClientRect().height>=44`));
+  const tap=async(action)=>{
+    const p=await evaluate(`(() => { const b=document.querySelector('[data-station-ui="${action}"]'); b.scrollIntoView({block:'center'}); const r=b.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()`);
+    await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[p]});
+    await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  };
+  for(const cmd of ['right','down','down','use','quiet','right','right','right','right','right','up','right','up','right','right','right']) await tap(cmd);
+  check('触控走检修道通关，卷帘门仍未供电',await evaluate(`document.querySelector('#station-map').dataset.power==='radio' && document.querySelector('#station-state').dataset.result==='escaped' && document.querySelector('#station-state').textContent.includes('检修道')`));
+  await tap('back');
+  await waitFor('回原版试玩结局', () => evaluate(`document.body.dataset.currentView==='play' && document.querySelector('.play-ending h2')?.textContent==='勘验完成'`));
+  check('实验不改原试玩结局',true);
+  await send('Emulation.clearDeviceMetricsOverride');
+}
+
 console.log('== 页面无 JS 异常 ==');
 {
   check('没有未捕获异常或 console.error', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));

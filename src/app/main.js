@@ -21,6 +21,7 @@ import "./welcome.js";
 import "./profile.js";
 import "./play-record.js";
 import "./replay.js";
+import "./station-lab-view.js";
 import "./play.js";
 import "./playbook.js";
 import "./art.js";
