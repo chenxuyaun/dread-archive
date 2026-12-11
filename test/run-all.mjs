@@ -45,6 +45,7 @@ export const CORE_SUITES = [
   'v40',
   'scene-case',
   'station-lab',
+  'station-transfer',
 ];
 
 /** 需要本机 Chrome / Chromium（可用 CHROME_PATH 指定） */

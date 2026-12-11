@@ -2783,3 +2783,11 @@ mark.known { background: none; color: #f0b4a8; text-decoration: underline wavy r
 .station-lab-help summary { cursor:pointer; padding:7px 0; }
 .station-lab-help p,.station-lab-help li { font-size:13px; line-height:1.6; }
 @media(max-width:480px){.station-lab-title button{font-size:11px;padding:5px 7px}.station-map-wrap{padding:4px}.station-map-legend{font-size:10px}.station-lab-meter{font-size:11px}}
+
+.station-carry { margin:9px 0 0; padding:8px 10px; color:#443521; background:#f0e5ca; border-left:3px solid #876f46; font:13px/1.55 var(--serif); }
+.station-map[data-level="transfer"] .st-floor { background:#8b8971; }
+.station-map .st-arrival { background:#a9ada0; }
+.station-map [data-open="true"] { background:#9fbb97; }
+.station-map [data-open="false"] { background:#836e5a; }
+.st-rescuer { position:absolute; width:66%;height:66%;display:grid;place-items:center;z-index:1;border:1px solid #694820;border-radius:4px;background:#ffdfa4;color:#50351b;font:700 clamp(11px,2.4vw,18px)/1 var(--mono); }
+.st-rescuer.st-overlap { top:0;right:0;width:44%;height:44%;z-index:2; }
