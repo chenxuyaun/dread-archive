@@ -2701,3 +2701,25 @@ mark.known { background: none; color: #f0b4a8; text-decoration: underline wavy r
 @media (prefers-reduced-motion: reduce) {
   .adv-overlay, .adv-overlay-name s, .adv-overlay-name span, .reveal-row, .play-echo, .adv-hud-mark, .play-thinking { animation: none !important; }
 }
+
+/* 可调查样章：不裁切配图，以原图比例对齐热点。 */
+.scene-stage { min-width: 0; border: 1px solid #615f50; background: #252820; color: #f5ebd6; }
+.scene-stage-image { position: relative; }
+.scene-stage-image > img { display: block; width: 100%; height: auto; aspect-ratio: 1672 / 941; }
+.scene-pin { position: absolute; transform: translate(-50%, -50%); min-height: 38px; padding: 5px 9px; border: 1px solid #fae6ad; border-radius: 3px; white-space: nowrap; background: #222922; color: #fff1c7; font: 600 12px var(--mono); cursor: pointer; box-shadow: 0 2px 8px #181914; }
+.scene-pin:hover, .scene-pin:focus-visible { background: #f6e5bd; color: #212924; outline: 2px solid #fff7df; outline-offset: 2px; }
+.scene-pin:disabled { opacity: .6; cursor: default; }
+.scene-pin-door { left: 16%; top: 39%; }
+.scene-pin-radio { left: 81%; top: 42%; }
+.scene-pin-water { left: 52%; top: 80%; }
+.scene-stage[data-stage="altered"] .scene-pin-radio { border-color: #ffb6a6; }
+.scene-stage-caption { padding: 10px 14px; margin: 0; color: #eee3cf; font: 13px/1.65 var(--serif); }
+.scene-stage-clues { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 0 14px 12px; }
+.scene-stage-clues details { min-width: 0; padding: 8px 10px; background: #f4ead3; color: #262820; overflow-wrap: anywhere; }
+.scene-stage-clues summary { font: 600 12px/1.5 var(--mono); cursor: pointer; }
+.scene-stage-clues blockquote, .scene-stage-clues p { margin: 7px 0 0; font: 14px/1.7 var(--serif); }
+@media (max-width: 480px) { .scene-pin { min-height: 36px; padding: 3px 5px; font-size: 11px; } .scene-stage-clues { grid-template-columns: 1fr; } }
+
+.scene-stage-clues .scene-clue-act { border-color: #756451; color: inherit; background: transparent; margin-top: 4px; }
+
+.scene-pin-exit { left: 88%; top: 68%; }

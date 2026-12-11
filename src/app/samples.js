@@ -1,6 +1,7 @@
 /**
  * samples.js —— 内置样例副本、题材/难度/维度字典、当前设置与当前副本
  */
+import { lastTrainSample } from "./last-train.js";
 import { appState } from "./state.js";
 import { icon } from "./dom.js";
 import { esc } from "./markup.js";
@@ -344,3 +345,4 @@ export function genrePreviewRecord(profile) {
 
 // 新题材各附一份可试玩样章，让用户能先看结构与手感，再决定要不要生成。
 records.push(genrePreviewRecord(genreProfiles.urban_martial), genrePreviewRecord(genreProfiles.cultivation));
+records.splice(1, 0, lastTrainSample);

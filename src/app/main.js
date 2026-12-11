@@ -7,6 +7,7 @@
  */
 import "./state.js";
 import "./dom.js";
+import "./last-train.js";
 import "./samples.js";
 import "./service-config.js";
 import "./account.js";

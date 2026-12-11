@@ -4,7 +4,7 @@
 import { appState } from "./state.js";
 import { crumb, icon, root } from "./dom.js";
 import { playKindLabel, playResourceLabels } from "./play-record.js";
-import { playStatMarkup, renderPlay, revealMarkup } from "./play.js";
+import { playStatMarkup, renderPlay, revealMarkup, sceneStageMarkup } from "./play.js";
 import { esc, showToast } from "./markup.js";
 import { escP } from "./profile.js";
 
@@ -17,6 +17,23 @@ export function startReplay(playId) {
     return;
   }
   appState.replayState = { item, choices: item.choices || [], step: 0 };
+  renderReplay();
+}
+
+/** Unsaved built-in samples still offer a replay of the run that just ended. */
+export function startCurrentReplay() {
+  const run = appState.playRun;
+  if (run?.status !== "ended" || !appState.playEngine?.sceneFor?.(run)) return;
+  const item = {
+    record: run.sourceRecord || run.record,
+    title: run.record.title,
+    endingKind: run.endingKind,
+    endingTitle: run.ending?.title,
+    clue: run.clue,
+    timeLeft: run.time,
+    adversary: appState.playEngine.adversaryRecordOf(run),
+  };
+  appState.replayState = { item, choices: run.choicesMade.slice(), step: 0 };
   renderReplay();
 }
 
@@ -37,7 +54,7 @@ export function replayControl(action) {
 export function replayView() {
   const { item, choices, step } = appState.replayState;
   // 用同一个引擎重演到第 step 步：确定性保证回放与当时完全一致
-  const run = appState.playEngine.replayToStep(appState.currentRecord, choices, step, item.adversary || null);
+  const run = appState.playEngine.replayToStep(item.record || appState.currentRecord, choices, step, item.adversary || null);
   // v4：回放能看到「它」每一回合的真实行动（当时玩家看不到的那一面）
   const itAct = run.adversary ? run.adversary.log[run.adversary.log.length - 1] : null;
   const enc = appState.playEngine.currentEncounter(run);
@@ -54,6 +71,8 @@ export function replayView() {
       </div>
       <button class="plain-button" type="button" data-replay="exit">${icon("arrow")}退出回放</button>
     </header>
+
+    ${sceneStageMarkup(run, enc)}
 
     <section class="play-stats" aria-label="资源">
       ${playStatMarkup(playResourceLabels(run.record).sanity, run.sanity, run.sanityMax, "sanity")}

@@ -24,6 +24,7 @@
  */
 
 import { RESOURCE_DEFAULTS, DIFFICULTY_SANITY } from './play-config.mjs';
+import { sceneAdversaryIntent, sceneExitUnlocked, sceneFor } from './scene-case.mjs';
 import {
   initAdversary,
   rememberLine,
@@ -98,6 +99,7 @@ export const ACTIONS = {
     desc: '指认刚才那个声音是「它」装的：时间 -1；认对了线索 +1、理智 +1，认错了理智 -1',
     time: -1,
   },
+  sceneExit: { id: 'sceneExit', label: '从地面通道离站', desc: '带着已核实的证据离开，不再走下行楼梯。', time: -1 },
   investigate: {
     id: 'investigate',
     label: '追查真相',
@@ -437,6 +439,8 @@ export function choiceIndexFor(turn, count) {
 }
 
 /** 当前回合要面对什么：优先主线选择，其次实体遭遇，都没有就走通用场面 */
+export { sceneFor };
+
 export function currentEncounter(run) {
   const enc = baseEncounter(run);
   if (!enc) return enc;
@@ -463,6 +467,9 @@ function baseEncounter(run) {
       hint: item.consequence ? `可能的后果：${item.consequence}` : '',
     };
   }
+
+  const authored = sceneFor(run);
+  if (authored) return { kind: 'plain', title: authored.altered ? '站厅仍在原地' : '末班已停', text: authored.altered ? '积水比刚才深。对讲机亮了。' : '卷帘门还没落下。先看看闸机前的积水。', hint: '' };
 
   if (entities.length) {
     const entity = entities[turn % entities.length];
@@ -491,7 +498,8 @@ export function choicesFor(run) {
   const withVoice = run.adversary?.voice && !run.adversary.exposed ? [...base, 'expose'] : base;
   const ids = run.items?.length ? [...withVoice, 'useItem'] : withVoice;
   // 隐藏路线解锁时再往后加一个，永远放最后，避免把常规选项挤掉
-  const idsFinal = hiddenUnlocked(run) ? [...ids, 'investigate'] : ids;
+  const unlocked = hiddenUnlocked(run) ? [...ids, 'investigate'] : ids;
+  const idsFinal = sceneExitUnlocked(run) ? [...unlocked, 'sceneExit'] : unlocked;
 
   return idsFinal.map((id) => {
     const action = ACTIONS[id];
@@ -515,7 +523,7 @@ export function choicesFor(run) {
 export function applyChoice(run, actionId, opts = {}) {
   if (run.status !== 'playing') return run;
   const action = ACTIONS[actionId];
-  if (!action) return run;
+  if (!action || (actionId === 'sceneExit' && !sceneExitUnlocked(run))) return run;
   // 识破只在有声音、它还没被撕掉伪装时合法
   if (actionId === 'expose' && !(run.adversary?.voice && !run.adversary.exposed)) return run;
 
@@ -529,6 +537,10 @@ export function applyChoice(run, actionId, opts = {}) {
   };
 
   next.time = clamp(next.time + (action.time || 0), 0, 99);
+  if (actionId === 'sceneExit') {
+    next.log.push({ kind: 'good', text: '你没有走下楼梯。从右侧地面通道离站，把值班簿的禁令和对讲机说过的话一并归档。' });
+    return finish(next, 'scene-exit');
+  }
   if (action.clue) next.clue = clamp(next.clue + action.clue, 0, next.clueMax);
   next.bestClue = Math.max(next.bestClue, next.clue);
 
@@ -703,7 +715,7 @@ export function applyChoice(run, actionId, opts = {}) {
   if (next.adversary && !opts.skipAdversaryTurn) {
     const labelOf = (id) => actionLabel(run.record, id);
     const advice = adviceOptionsFor(next);
-    const { logs } = adversaryTurn(next, actionId, { intent: opts.intent || null, advice, labelOf });
+    const { logs } = adversaryTurn(next, actionId, { intent: opts.intent || null, scriptedIntent: sceneAdversaryIntent(next, advice), advice, labelOf });
     next.log.push(...logs);
   }
   if (run.record?.genre && run.record.genre !== 'horror') {
@@ -832,7 +844,8 @@ function finish(run, reason) {
   const stance = run.stance || 0;
 
   let kind;
-  if (reason === 'lost') kind = 'lost';
+  if (reason === 'scene-exit') kind = 'normal';
+  else if (reason === 'lost') kind = 'lost';
   else if (run.clue >= RESOURCE_DEFAULTS.clueForBest) kind = 'best';
   else if (run.clue >= RESOURCE_DEFAULTS.clueForRuleCheck) kind = 'normal';
   else kind = 'bad';
@@ -856,7 +869,7 @@ function finish(run, reason) {
    * 其他档位不动——最好/最坏/失败都是明确的档，不该被关键词改写。
    */
   let matchedEnding = null;
-  if (kind === 'normal' && endings.length > 2) {
+  if (kind === 'normal' && reason !== 'scene-exit' && endings.length > 2) {
     const scored = endings
       .map((item, at) => ({ item, at, score: endingMatchScore(item, run) }))
       .filter((entry) => entry.score > 0);

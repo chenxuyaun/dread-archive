@@ -7,7 +7,7 @@ import { difficultyDisplayLabel } from "./samples.js";
 import { api, cancelIllustration } from "./account.js";
 import { startDailyPlay } from "./daily.js";
 import { bestLineText, endingCollectionMarkup, loadPlayArt, loadPlayRecord, playHistoryMarkup, playKindLabel, playRecordText, playResourceLabels, playTargetText, savePlayRun } from "./play-record.js";
-import { startReplay } from "./replay.js";
+import { startCurrentReplay, startReplay } from "./replay.js";
 import { coverImageOf, esc, showToast } from "./markup.js";
 import { renderView } from "./render.js";
 import { currentProfile, escP, loadPersonal, profileSlots, pullAccountProfile, quizSettled, showQuiz } from "./profile.js";
@@ -191,11 +191,38 @@ export async function sharePlayResult() {
   }
 }
 
+/** 现场热点只调用已有行动；翻看值班簿、听已接通的声音不会重算回合。 */
+export function sceneStageMarkup(run, enc, options = null) {
+  const scene = appState.playEngine.sceneFor?.(run);
+  if (!scene) return "";
+  const canObserve = options?.some((option) => option.id === "observe");
+  const busy = appState.playBusy;
+  const canExpose = options?.some((option) => option.id === "expose");
+  const canExit = options?.some((option) => option.id === "sceneExit");
+  return `<section class="scene-stage" aria-label="站厅调查" data-stage="${scene.altered ? "altered" : "normal"}">
+    <div class="scene-stage-image">
+      <img src="${esc(scene.image)}" alt="${esc(scene.alt)}" />
+      ${options ? `<button type="button" class="scene-pin scene-pin-door" data-scene-open="notice" aria-controls="scene-notice" aria-expanded="false">值班簿</button>
+        <button type="button" class="scene-pin scene-pin-radio" data-scene-open="radio" aria-controls="scene-radio" aria-expanded="false">对讲机</button>
+        ${canObserve ? `<button type="button" class="scene-pin scene-pin-water" data-scene-action="observe" ${busy ? "disabled" : ""}>观察积水</button>` : ""}
+        ${canExit ? `<button type="button" class="scene-pin scene-pin-exit" data-scene-action="sceneExit" ${busy ? "disabled" : ""}>地面出口</button>` : ""}` : ""}
+    </div>
+    <p class="scene-stage-caption">${esc(scene.reflection)}${canExit ? " 你没有相信广播。右侧的地面出口现在可以通行。" : ""}</p>
+    ${options ? `<div class="scene-stage-clues">
+      <details id="scene-notice"><summary>核对纸质值班簿</summary><blockquote>${esc(scene.notice)}</blockquote></details>
+      <details id="scene-radio"><summary>听对讲机</summary><p>${enc?.voice ? escP(enc.voice.line) : "这一刻，听筒里只有一点电流声。"}</p>
+        ${canExpose ? `<button type="button" class="plain-button scene-clue-act" data-scene-action="expose" ${busy ? "disabled" : ""}>指出矛盾 · 识破</button>` : ""}
+      </details>
+    </div>` : ""}
+  </section>`;
+}
+
 export function playView() {
   const run = appState.playRun;
   const enc = appState.playEngine.currentEncounter(run);
   const options = appState.playEngine.choicesFor(run);
   const recent = run.log.slice(-6);
+  const stage = sceneStageMarkup(run, enc, run.status === "playing" ? options : null);
 
   const endingBlock =
     run.status === "ended"
@@ -213,6 +240,7 @@ export function playView() {
       <div id="play-history">${playHistoryMarkup()}</div>
       <div class="play-ending-actions">
         <button class="button-primary" type="button" data-play="restart">再来一次</button>
+        ${stage ? `<button class="plain-button" type="button" data-play="replay-current">回放本局</button>` : ""}
         <button class="plain-button" type="button" data-play="share-result">${icon("link")}分享战绩</button>
         <button class="plain-button" type="button" data-play="back">回到副本</button>
         ${run.adversary ? profileLinkMarkup() : ""}
@@ -236,7 +264,7 @@ export function playView() {
       <button class="plain-button" type="button" data-play="back">${icon("arrow")}回到副本</button>
     </header>
 
-    ${(() => {
+    ${stage || (() => {
       const heroUrl = appState.playArtMap.scene || run.record.sceneUrl || coverImageOf(run.record);
       const castItems = (run.record.entities || [])
         .map((entity, idx) => ({ name: entity.name, url: appState.playArtMap["entity-" + idx] }))
@@ -264,7 +292,7 @@ export function playView() {
     }
 
     ${
-      (run.record?.endings || []).length > 1
+      !stage && (run.record?.endings || []).length > 1
         ? `<section class="play-endings" aria-label="结局条件">
       <p class="play-endings-label">结局走向 · 对照着做</p>
       <ul>
@@ -279,7 +307,7 @@ export function playView() {
     }
 
     ${
-      (run.record?.rules || []).length
+      !stage && (run.record?.rules || []).length
         ? `<p class="play-rule-line">下一条${playResourceLabels(run.record).rule}${
             appState.playEngine.nextRuleFor(run).knowable
               ? ""
@@ -317,7 +345,7 @@ export function playView() {
       ${options
         .map(
           (option) => `<button class="play-choice" type="button" data-play-choice="${esc(option.id)}" ${option.id === "expose" ? 'data-tone="expose"' : ""} ${appState.playBusy ? "disabled" : ""}>
-          <span class="play-choice-label">${esc(option.label)}</span>
+          <span class="play-choice-label">${esc(stage && run.turn === 1 && option.id === enc?.voice?.advice ? "照听筒说的，走向楼梯" : option.label)}</span>
           <span class="play-choice-desc">${esc(option.desc)}</span>
           ${option.note ? `<span class="play-choice-note">${esc(option.note)}</span>` : ""}
         </button>`
@@ -343,6 +371,10 @@ export function renderPlay() {
   crumb.textContent = `试玩 · ${appState.playRun.record.title || ""}`;
   document.querySelectorAll("[data-nav]").forEach((button) => button.classList.remove("is-active"));
   bindPlay();
+  root.querySelectorAll("[data-scene-open]").forEach((pin) => {
+    const panel = document.getElementById(pin.getAttribute("aria-controls"));
+    panel?.addEventListener("toggle", () => pin.setAttribute("aria-expanded", String(panel.open)));
+  });
   // 结算了就记一局，并持久化 V3.0 跨周目世界记忆
   if (appState.playRun.status === "ended") {
     savePlayRun(appState.playRun);
@@ -471,6 +503,24 @@ export function bindPlay() {
         return;
       }
     }
+    const sceneOpen = event.target.closest("[data-scene-open]");
+    if (sceneOpen) {
+      const key = sceneOpen.dataset.sceneOpen;
+      const panel = key === "notice" || key === "radio" ? document.getElementById("scene-" + key) : null;
+      if (panel) {
+        panel.open = true;
+        sceneOpen.setAttribute("aria-expanded", "true");
+        panel.querySelector("summary")?.focus({ preventScroll: true });
+        panel.scrollIntoView({ block: "nearest" });
+      }
+      return;
+    }
+    const sceneAct = event.target.closest("[data-scene-action]");
+    if (sceneAct) {
+      const id = sceneAct.dataset.sceneAction;
+      if (!sceneAct.disabled && appState.playEngine.choicesFor(appState.playRun).some((option) => option.id === id)) takeTurn(id);
+      return;
+    }
     const actionButton = event.target.closest("[data-play-choice]");
     if (actionButton) {
       takeTurn(actionButton.dataset.playChoice);
@@ -488,6 +538,10 @@ export function bindPlay() {
     }
     const control = event.target.closest("[data-play]");
     if (!control) return;
+    if (control.dataset.play === "replay-current") {
+      startCurrentReplay();
+      return;
+    }
     if (control.dataset.play === "restart") {
       appState.activeNpcChat = null;
       appState.playRun = newRun(appState.playRun.sourceRecord || appState.playRun.record);
@@ -548,12 +602,13 @@ async function fetchAdversaryIntent(run, actionId) {
 export async function takeTurn(actionId) {
   const run = appState.playRun;
   if (!run || run.status !== "playing" || appState.playBusy) return;
-  const willUseModel = Boolean(run.adversary && appState.serviceState?.ready);
+  const scriptedOpening = run.turn === 0 && Boolean(appState.playEngine.sceneFor?.(run));
+  const willUseModel = actionId !== "sceneExit" && !scriptedOpening && Boolean(run.adversary && appState.serviceState?.ready);
+  appState.playBusy = true;
   if (willUseModel) {
-    appState.playBusy = true;
     renderPlay();
   }
-  const { intent, mode, reason } = await fetchAdversaryIntent(run, actionId);
+  const { intent, mode, reason } = willUseModel ? await fetchAdversaryIntent(run, actionId) : { intent: null, mode: "rule" };
   appState.playBusy = false;
   // 等待期间玩家离开了试玩（或换了一局）：丢弃这次结果
   if (appState.playRun !== run) return;

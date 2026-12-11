@@ -43,6 +43,7 @@ export const CORE_SUITES = [
   'security',
   'adversary',
   'v40',
+  'scene-case',
 ];
 
 /** 需要本机 Chrome / Chromium（可用 CHROME_PATH 指定） */

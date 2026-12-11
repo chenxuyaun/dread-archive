@@ -556,14 +556,15 @@ function wrongNpc(world, name, turn) {
  * @param {string} actionId 你这一回合做的事（它不一定看得见）
  * @param {{ intent?: any, advice: string[], labelOf: (id: string) => string }} ctx
  */
-export function adversaryTurn(next, actionId, { intent, advice, labelOf }) {
+export function adversaryTurn(next, actionId, { intent, scriptedIntent, advice, labelOf }) {
   const adv = next.adversary;
   const logs = [];
   adv.seen.push({ turn: next.turn, action: observe(adv, actionId) });
   if (adv.seen.length > 12) adv.seen = adv.seen.slice(-12);
 
-  const legal = legalizeIntent(intent, { adv, advice });
-  const decided = legal || heuristicIntent(next, { advice, labelOf });
+  const scripted = legalizeIntent(scriptedIntent, { adv, advice });
+  const legal = scripted ? null : legalizeIntent(intent, { adv, advice });
+  const decided = scripted || legal || heuristicIntent(next, { advice, labelOf });
   // 回放只需要模型意图；启发式回合存 null，重演时自然算出同样的结果
   adv.intents[next.turn - 1] = legal ? legal : null;
   const source = legal ? 'ai' : 'rule';

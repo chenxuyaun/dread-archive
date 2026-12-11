@@ -16,6 +16,8 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { lastTrainSample } from '../src/app/last-train.js';
+import { applyChoice, createRun, sceneFor } from '../src/play-engine.mjs';
 
 const MOCK_LLM_PORT = 18881;
 const MOCK_IMAGE_PORT = 18882;
@@ -190,6 +192,26 @@ console.log('== 公开读取（不带任何 cookie）==');
 
   const viewAgain = await (await fetch(`${BASE}/api/shared/${token}`)).json();
   check('浏览量累加', viewAgain.views > json.views - 1, `${json.views} -> ${viewAgain.views}`);
+}
+
+console.log('== 调查样章：游客分享与现场资源 ==');
+{
+  const created = await owner('/api/cases', { method: 'POST', body: { record: lastTrainSample } });
+  const shared = await owner(`/api/cases/${created.json?.caseKey}/share`, { method: 'POST' });
+  const publicResponse = await fetch(`${BASE}/api/shared/${shared.json?.token}`);
+  const payload = await publicResponse.json();
+  check('游客读到调查样章且不暴露内部编号', publicResponse.ok && payload.record?.sceneCase === 'last-train@1' && !('caseKey' in payload) && !('caseKey' in payload.record));
+  if (payload.record) {
+    const start = createRun(payload.record, { adversary: true });
+    const clue = applyChoice(start, 'observe');
+    const exposed = applyChoice(clue, 'expose');
+    check('共享样章同样能靠线索识破', exposed.adversary.exposed === true);
+    for (const run of [start, clue]) {
+      const frame = sceneFor(run);
+      const art = frame ? await fetch(BASE + frame.image) : null;
+      check(`游客可读取${frame?.altered ? '异常' : '正常'}画面`, art?.ok && art.headers.get('content-type')?.startsWith('image/webp'));
+    }
+  }
 }
 
 console.log('== 公开取图 ==');
