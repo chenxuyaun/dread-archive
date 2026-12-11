@@ -1414,6 +1414,36 @@ console.log('== v4「它」：答问卷 → 被它叫出名字 → 背叛 → �
   await waitFor('回到工作台', () => evaluate(`document.body.dataset.currentView === "workbench"`), 10000);
 }
 
+console.log('== 互动站厅：场景入口、折叠菜单、手机通关 ==');
+{
+  await evaluate(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('末班车后') && b.textContent.includes('旧地铁站厅')).click()`);
+  await waitFor('末班车后成为当前副本', () => evaluate(`document.querySelector('#case-title')?.textContent === '末班车后'`));
+  await evaluate(`[...document.querySelectorAll('button')].find(b => b.textContent.trim() === '试玩').click()`);
+  await waitFor('站厅调查', () => evaluate(`Boolean(document.querySelector('.scene-stage'))`));
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  check('站厅不再重复显示通用行动区，次要区默认折叠', await evaluate(`!document.querySelector('.play-choices,.play-voice') && !document.querySelector('.scene-more').open && !document.querySelector('.scene-journal').open`));
+  check('积水只有一个操作入口', (await evaluate(`document.querySelectorAll('[data-scene-action="observe"],[data-play-choice="observe"]').length`)) === 1);
+  await evaluate(`document.querySelector('[data-scene-open="notice"]').click()`);
+  check('值班簿显示纸质规则', await evaluate(`!document.querySelector('#scene-notice').hidden && document.querySelector('#scene-notice').textContent.includes('不要走进')`));
+  await evaluate(`document.querySelector('[data-scene-open="radio"]').click()`);
+  check('切换对讲机不会同时打开两份线索', await evaluate(`document.querySelector('#scene-notice').hidden && !document.querySelector('#scene-radio').hidden`));
+  await evaluate(`document.querySelector('.scene-more summary').click()`);
+  check('其他行动仍可以展开', await evaluate(`document.querySelector('.scene-more').open && document.querySelector('.scene-more [data-play-choice]').getClientRects().length > 0`));
+  await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'1',bubbles:true}))`);
+  await waitFor('数字键触发积水观察', () => evaluate(`document.querySelector('.scene-stage')?.dataset.stage === 'altered'`));
+  await evaluate(`document.querySelector('[data-scene-open="radio"]').click()`);
+  check('识破只在对讲机里出现一次', await evaluate(`!document.querySelector('#scene-radio').hidden && document.querySelectorAll('[data-scene-action="expose"],[data-play-choice="expose"]').length === 1`));
+  await evaluate(`document.querySelector('[data-scene-action="expose"]').click()`);
+  await waitFor('识破后开放地面出口', () => evaluate(`Boolean(document.querySelector('[data-scene-action="sceneExit"]'))`));
+  check('390px 画面无横向溢出且出口可触摸', await evaluate(`document.documentElement.scrollWidth <= innerWidth && document.querySelector('[data-scene-action="sceneExit"]').getBoundingClientRect().height >= 44`));
+  await evaluate(`document.querySelector('.adv-overlay button')?.click(); document.querySelector('[data-scene-action="sceneExit"]').click()`);
+  await waitFor('新版互动结束', () => evaluate(`document.querySelector('.play-ending h2')?.textContent === '勘验完成'`));
+  await evaluate(`document.querySelector('[data-play="replay-current"]').click()`);
+  await waitFor('新版互动回放', () => evaluate(`document.body.dataset.currentView === "replay"`));
+  check('通关后的回放仍可播放', await evaluate(`Boolean(document.querySelector('.scene-stage img'))`));
+  await send('Emulation.clearDeviceMetricsOverride');
+}
+
 console.log('== 页面无 JS 异常 ==');
 {
   check('没有未捕获异常或 console.error', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));

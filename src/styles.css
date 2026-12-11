@@ -2714,12 +2714,25 @@ mark.known { background: none; color: #f0b4a8; text-decoration: underline wavy r
 .scene-pin-water { left: 52%; top: 80%; }
 .scene-stage[data-stage="altered"] .scene-pin-radio { border-color: #ffb6a6; }
 .scene-stage-caption { padding: 10px 14px; margin: 0; color: #eee3cf; font: 13px/1.65 var(--serif); }
-.scene-stage-clues { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 0 14px 12px; }
-.scene-stage-clues details { min-width: 0; padding: 8px 10px; background: #f4ead3; color: #262820; overflow-wrap: anywhere; }
-.scene-stage-clues summary { font: 600 12px/1.5 var(--mono); cursor: pointer; }
-.scene-stage-clues blockquote, .scene-stage-clues p { margin: 7px 0 0; font: 14px/1.7 var(--serif); }
-@media (max-width: 480px) { .scene-pin { min-height: 36px; padding: 3px 5px; font-size: 11px; } .scene-stage-clues { grid-template-columns: 1fr; } }
+@media (max-width: 480px) { .scene-pin { min-height: 44px; padding: 3px 5px; font-size: 11px; } }
 
-.scene-stage-clues .scene-clue-act { border-color: #756451; color: inherit; background: transparent; margin-top: 4px; }
 
 .scene-pin-exit { left: 88%; top: 68%; }
+
+/* 每个场景动作只保留一处；次要操作折叠，线索面板按热点切换。 */
+.scene-stage-tools { padding: 0 14px 12px; }
+.scene-context { background: #f4ead3; color: #252820; padding: 12px; margin-bottom: 8px; overflow-wrap: anywhere; }
+.scene-context h2 { margin: 0; font: 700 14px/1.5 var(--mono); }
+.scene-context blockquote, .scene-context p { margin: 7px 0 0; font: 14px/1.65 var(--serif); }
+.scene-context-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.scene-context-actions:empty { display: none; }
+.scene-context .scene-clue-act { border-color: #756451; color: inherit; margin-top: 8px; min-height: 44px; }
+.scene-more > summary, .scene-journal > summary { cursor: pointer; padding: 8px 0; font: 600 13px/1.5 var(--mono); }
+.scene-more-actions { display: grid; gap: 6px; }
+.scene-more-actions .play-choice { color: #262820; background: #f4ead3; }
+.scene-journal { border-top: 1px solid #81725b44; padding-top: 4px; }
+.scene-busy { color: #f5ebd6; margin: 0 0 8px; font: 13px/1.5 var(--mono); }
+@media (max-width: 480px) {
+  .scene-pin-radio { top: 37%; }
+  .scene-pin-exit { top: 78%; }
+}

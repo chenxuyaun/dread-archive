@@ -160,6 +160,14 @@ export function handlePlayHotkey(event) {
   // 有道具时会多出第 4 个选项
   const index = ["1", "2", "3", "4", "5", "6"].indexOf(event.key);
   if (index < 0) return;
+  const run = appState.playRun;
+  if (run?.status === "playing" && appState.playEngine.sceneFor?.(run)) {
+    const option = appState.playEngine.choicesFor(run)[index];
+    if (!option || appState.playBusy || document.querySelector(".adv-overlay")) return;
+    event.preventDefault();
+    takeTurn(option.id);
+    return;
+  }
   const buttons = document.querySelectorAll("[data-play-choice]");
   if (!buttons[index]) return;
   event.preventDefault();
@@ -191,28 +199,47 @@ export async function sharePlayResult() {
   }
 }
 
-/** 现场热点只调用已有行动；翻看值班簿、听已接通的声音不会重算回合。 */
+function choiceMarkup(option) {
+  return `<button class="play-choice" type="button" data-play-choice="${esc(option.id)}" ${option.id === "expose" ? 'data-tone="expose"' : ""} ${appState.playBusy ? "disabled" : ""}>
+    <span class="play-choice-label">${esc(option.label)}</span><span class="play-choice-desc">${esc(option.desc)}</span>
+    ${option.note ? `<span class="play-choice-note">${esc(option.note)}</span>` : ""}
+  </button>`;
+}
+
+/** 场景内每个行动只出现一次；点开线索不会推进回合。 */
 export function sceneStageMarkup(run, enc, options = null) {
   const scene = appState.playEngine.sceneFor?.(run);
   if (!scene) return "";
-  const canObserve = options?.some((option) => option.id === "observe");
+  const has = (id) => options?.some((option) => option.id === id);
   const busy = appState.playBusy;
-  const canExpose = options?.some((option) => option.id === "expose");
-  const canExit = options?.some((option) => option.id === "sceneExit");
+  const canExit = has("sceneExit");
+  const advice = enc?.voice?.advice;
+  const radioOption = options?.find((o) => o.id === advice && !["observe", "expose", "sceneExit"].includes(o.id));
+  const extra = options?.filter((o) => !["observe", "expose", "sceneExit"].includes(o.id) && o.id !== radioOption?.id);
+  const pin = (key, cls, label) => `<button type="button" class="scene-pin ${cls}" data-scene-open="${key}" aria-controls="scene-${key}" aria-expanded="false">${label}</button>`;
   return `<section class="scene-stage" aria-label="站厅调查" data-stage="${scene.altered ? "altered" : "normal"}">
     <div class="scene-stage-image">
       <img src="${esc(scene.image)}" alt="${esc(scene.alt)}" />
-      ${options ? `<button type="button" class="scene-pin scene-pin-door" data-scene-open="notice" aria-controls="scene-notice" aria-expanded="false">值班簿</button>
-        <button type="button" class="scene-pin scene-pin-radio" data-scene-open="radio" aria-controls="scene-radio" aria-expanded="false">对讲机</button>
-        ${canObserve ? `<button type="button" class="scene-pin scene-pin-water" data-scene-action="observe" ${busy ? "disabled" : ""}>观察积水</button>` : ""}
+      ${options ? `${pin("notice", "scene-pin-door", "值班簿")}
+        ${pin("radio", "scene-pin-radio", "对讲机")}
+        ${has("observe") ? `<button type="button" class="scene-pin scene-pin-water" data-scene-action="observe" ${busy ? "disabled" : ""}>观察积水</button>` : ""}
         ${canExit ? `<button type="button" class="scene-pin scene-pin-exit" data-scene-action="sceneExit" ${busy ? "disabled" : ""}>地面出口</button>` : ""}` : ""}
     </div>
-    <p class="scene-stage-caption">${esc(scene.reflection)}${canExit ? " 你没有相信广播。右侧的地面出口现在可以通行。" : ""}</p>
-    ${options ? `<div class="scene-stage-clues">
-      <details id="scene-notice"><summary>核对纸质值班簿</summary><blockquote>${esc(scene.notice)}</blockquote></details>
-      <details id="scene-radio"><summary>听对讲机</summary><p>${enc?.voice ? escP(enc.voice.line) : "这一刻，听筒里只有一点电流声。"}</p>
-        ${canExpose ? `<button type="button" class="plain-button scene-clue-act" data-scene-action="expose" ${busy ? "disabled" : ""}>指出矛盾 · 识破</button>` : ""}
-      </details>
+    <p class="scene-stage-caption" tabindex="-1">${esc(scene.reflection)}${canExit ? " 右侧的地面出口现在可以通行。" : ""}</p>
+    ${options ? `<div class="scene-stage-tools">
+      ${busy ? '<p class="scene-busy" role="status">它在想……</p>' : ""}
+      <div id="scene-notice" class="scene-context" hidden>
+        <h2 tabindex="-1">纸质值班簿</h2><blockquote>${esc(scene.notice)}</blockquote>
+      </div>
+      <div id="scene-radio" class="scene-context" hidden>
+        <h2 tabindex="-1">对讲机${enc?.voice ? ` · ${esc(enc.voice.speaker)}` : ""}</h2>
+        <p>${enc?.voice ? escP(enc.voice.line) : "这一刻，听筒里只有一点电流声。"}</p>
+        <div class="scene-context-actions">
+          ${has("expose") ? `<button type="button" class="plain-button scene-clue-act" data-scene-action="expose" ${busy ? "disabled" : ""}>指出矛盾 · 识破</button>` : ""}
+          ${radioOption ? `<button type="button" class="plain-button scene-clue-act" data-scene-action="${esc(radioOption.id)}" ${busy ? "disabled" : ""}>${run.turn === 1 ? "照广播说的，走向楼梯" : `照做：${esc(radioOption.label)}`}</button>` : ""}
+        </div>
+      </div>
+      ${extra?.length ? `<details class="scene-more"><summary>其他行动</summary><div class="scene-more-actions">${extra.map((o) => choiceMarkup(o)).join("")}</div></details>` : ""}
     </div>` : ""}
   </section>`;
 }
@@ -281,9 +308,7 @@ export function playView() {
       ${playStatMarkup(playResourceLabels(run.record).clue, run.clue, run.clueMax, "clue")}
     </section>
 
-    ${playWorldHudMarkup(run)}
-
-    ${adversaryHudMarkup(run)}
+    ${!stage ? playWorldHudMarkup(run) + adversaryHudMarkup(run) : ""}
 
     ${
       run.status === "playing"
@@ -338,29 +363,22 @@ export function playView() {
       ${enc.hint ? `<p class="play-scene-hint">${escP(enc.hint)}</p>` : ""}
       ${enc.echo ? `<p class="play-echo">${escP(enc.echo)}</p>` : ""}
     </section>
-    ${voiceMarkup(run, enc)}
+    ${stage ? "" : `${voiceMarkup(run, enc)}
     <section class="play-choices" aria-label="行动" ${appState.playBusy ? 'data-busy="true" aria-busy="true"' : ""}>
       ${appState.playBusy ? `<p class="play-thinking" role="status">它在想……</p>` : ""}
       <p class="play-hint">${playHintText(options.length)}</p>
-      ${options
-        .map(
-          (option) => `<button class="play-choice" type="button" data-play-choice="${esc(option.id)}" ${option.id === "expose" ? 'data-tone="expose"' : ""} ${appState.playBusy ? "disabled" : ""}>
-          <span class="play-choice-label">${esc(stage && run.turn === 1 && option.id === enc?.voice?.advice ? "照听筒说的，走向楼梯" : option.label)}</span>
-          <span class="play-choice-desc">${esc(option.desc)}</span>
-          ${option.note ? `<span class="play-choice-note">${esc(option.note)}</span>` : ""}
-        </button>`
-        )
-        .join("")}
-    </section>`
+      ${options.map((option) => choiceMarkup(option)).join("")}
+    </section>`}`
         : ""
     }
     ${endingBlock}
 
+    ${stage ? '<details class="scene-journal"><summary>调查档案</summary>' : ""}
+    ${stage ? playWorldHudMarkup(run) + adversaryHudMarkup(run) : ""}
     <section class="play-log" aria-label="过程">
-      ${recent
-        .map((line) => `<p class="play-log-line" data-kind="${esc(line.kind)}"><span>$</span>${escP(line.text)}</p>`)
-        .join("")}
+      ${recent.map((line) => `<p class="play-log-line" data-kind="${esc(line.kind)}"><span>$</span>${escP(line.text)}</p>`).join("")}
     </section>
+    ${stage ? "</details>" : ""}
   </div>`;
 }
 
@@ -371,10 +389,6 @@ export function renderPlay() {
   crumb.textContent = `试玩 · ${appState.playRun.record.title || ""}`;
   document.querySelectorAll("[data-nav]").forEach((button) => button.classList.remove("is-active"));
   bindPlay();
-  root.querySelectorAll("[data-scene-open]").forEach((pin) => {
-    const panel = document.getElementById(pin.getAttribute("aria-controls"));
-    panel?.addEventListener("toggle", () => pin.setAttribute("aria-expanded", String(panel.open)));
-  });
   // 结算了就记一局，并持久化 V3.0 跨周目世界记忆
   if (appState.playRun.status === "ended") {
     savePlayRun(appState.playRun);
@@ -505,14 +519,18 @@ export function bindPlay() {
     }
     const sceneOpen = event.target.closest("[data-scene-open]");
     if (sceneOpen) {
-      const key = sceneOpen.dataset.sceneOpen;
-      const panel = key === "notice" || key === "radio" ? document.getElementById("scene-" + key) : null;
-      if (panel) {
-        panel.open = true;
-        sceneOpen.setAttribute("aria-expanded", "true");
-        panel.querySelector("summary")?.focus({ preventScroll: true });
-        panel.scrollIntoView({ block: "nearest" });
-      }
+      const wasOpen = sceneOpen.getAttribute("aria-expanded") === "true";
+      root.querySelectorAll("[data-scene-open]").forEach((pin) => {
+        const panel = root.querySelector("#" + pin.getAttribute("aria-controls"));
+        const open = pin === sceneOpen && !wasOpen;
+        pin.setAttribute("aria-expanded", String(open));
+        if (!panel) return;
+        panel.hidden = !open;
+        if (open) {
+          panel.querySelector("h2")?.focus({ preventScroll: true });
+          panel.scrollIntoView({ block: "nearest", inline: "nearest" });
+        }
+      });
       return;
     }
     const sceneAct = event.target.closest("[data-scene-action]");
